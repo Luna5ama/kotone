@@ -1,4 +1,5 @@
 // The host supplies a zeroed instance and splits blocks at event offsets.
+constexpr float OutputGain = 0.72563f;
 struct Voice {
   float phase, amp, age, step;
   int note, down;
@@ -45,7 +46,7 @@ extern "C" void kotone_v1(State *s, float *l, float *r, unsigned frames,
         v.age += 1 / sr;
         v.amp *= 1 - (v.down ? 4200 / p[2] : 32) / sr;
       }
-    l[i] = a / (1 + (a < 0 ? -a : a));
-    r[i] = b / (1 + (b < 0 ? -b : b));
+    l[i] = OutputGain * (a / (1 + (a < 0 ? -a : a)));
+    r[i] = OutputGain * (b / (1 + (b < 0 ? -b : b)));
   }
 }

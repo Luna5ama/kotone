@@ -42,7 +42,7 @@ def main(args):
     final = root / "final"
     sources = (args.reference, "--extra", args.extra, "--mechanics", args.mechanics)
     call("tools/fit_f308.py", *sources, "--out", raw, "--jobs", args.jobs)
-    call("tools/build_f308.py", "--fit", raw, "--out", probe)
+    call("tools/build_f308.py", "--fit", raw, "--out", probe, "--reference-level")
     call(
         "tools/calibrate_f308.py",
         probe / NAME,

@@ -1,4 +1,6 @@
 #![no_std]
+const OUTPUT_GAIN: f32 = 0.68279;
+
 // Twelve damped waveguides coupled through a common soundboard.
 #[repr(C)]
 #[derive(Copy, Clone)]
@@ -72,8 +74,8 @@ pub unsafe extern "C" fn kotone_v1(
                 side += if v.key % 2 == 0 { y } else { -y };
             }
             s.board += 0.25 * (sum / 12.0 - s.board);
-            *l.add(i) = sum + side * 0.17;
-            *r.add(i) = sum - side * 0.17;
+            *l.add(i) = OUTPUT_GAIN * (sum + side * 0.17);
+            *r.add(i) = OUTPUT_GAIN * (sum - side * 0.17);
         }
     }
 }

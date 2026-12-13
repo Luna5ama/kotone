@@ -27,6 +27,9 @@ python tools/fit_piano.py
 | Wood & Wire | [pluck/reed.rs](instruments/pluck/reed.rs) | Rust 拨弦模型，十二条波导耦合到共鸣板 |
 | Piano | [piano/piano.cpp](instruments/piano/piano.cpp) | 由解析参数生成的示范钢琴，可选用录音重新拟合 |
 | F308 Model | [piano/f308.cpp](instruments/piano/f308.cpp) | 独立的 96 声部物理模型，使用[本地校准数据单独构建](docs/f308.md) |
+| Luce II | [violin/arco.cpp](instruments/violin/arco.cpp) | 复音弓弦小提琴，支持连奏、揉弦和踏板 |
+
+完整播放器还可以加载 D-274 Resonance、Lume Reed（萤簧）和 Lume Grove（绒林）。[出厂响度](docs/build.md#出厂响度)介绍如何准备供 VST3 和网页共用的乐器包。
 
 仓库只收录乐器源码和构建工具。商业采样、私人录音、F308 校准产物及本机插件不随源码分发。
 

@@ -16,6 +16,7 @@ args = parser.parse_args()
 args.root = args.root.resolve()
 args.out = args.out.resolve()
 sys.path.insert(0, str(args.root / "tools"))
+from factory import calibrate
 from pack import cpp_module, pack
 
 knobs = [
@@ -76,5 +77,6 @@ with chdir(HERE):
         native=False if args.wasm_only else None,
     )
 dest = args.out / "Luce-Violin.kotone"
+calibrate(manifest)
 pack(manifest, {key: module}, dest)
 print(dest, dest.stat().st_size)

@@ -1,5 +1,6 @@
 // Reduced-order stiff-string piano. No recorded audio in the instrument.
 #include <cmath>
+constexpr float OutputGain = 0.85114f;
 constexpr int N = 36;
 struct Anchor {
   int key;
@@ -172,7 +173,7 @@ extern "C" void kotone_v1(Piano *s, float *l, float *r, unsigned frames,
     soundboard(b, .5f * (left + right), sr);
     left += b.returnL * p[4];
     right += b.returnR * p[4];
-    l[i] = left / sqrtf(1 + left * left);
-    r[i] = right / sqrtf(1 + right * right);
+    l[i] = OutputGain * (left / sqrtf(1 + left * left));
+    r[i] = OutputGain * (right / sqrtf(1 + right * right));
   }
 }

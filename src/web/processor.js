@@ -70,14 +70,20 @@ class KotoneProcessor extends AudioWorkletProcessor {
         } else if (next.index >= 0) {
           this.knobs[next.index] = next.value;
         } else {
+          const hz = next.key < 0 ? 0 : 440 * 2 ** ((next.key - 69) / 12);
           if (next.key >= 0) {
             // A key can be held by both a physical input and the sequencer.
             const own = next.live ? this.live : this.sequence;
             const other = next.live ? this.sequence : this.live;
+            // The transport coalesces releases for overlapping notes. Pair each
+            // retrigger with a release so FIFO voice allocators cannot get stuck.
+            if (next.value && (own[next.key] || other[next.key])) {
+              this.render(this.state, this.left, this.right, 0, sampleRate, this.params,
+                next.key, hz, 0);
+            }
             own[next.key] = next.value;
             if (!next.value && other[next.key]) continue;
           }
-          const hz = next.key < 0 ? 0 : 440 * 2 ** ((next.key - 69) / 12);
           this.render(this.state, this.left, this.right, 0, sampleRate, this.params,
             next.key, hz, next.value);
         }

@@ -10,13 +10,6 @@ export const library = [
   ["deb_clai", "Clair de lune", "Claude Debussy"],
 ].map(([id, title, composer]) => ({ id, title, composer }));
 
-export const instruments = [
-  ["F308 Model", "F308", "Concert grand", "三角钢琴"],
-  ["Piano", "Piano", "Acoustic piano", "原声钢琴"],
-  ["Glass", "Glass FM", "FM synthesis", "FM 合成"],
-  ["Wire", "Wood & Wire", "Plucked strings", "拨弦乐器"],
-];
-
 export const clamp = (x, low, high) => Math.min(high, Math.max(low, x));
 export const isBlack = (key) => [1, 3, 6, 8, 10].includes(key % 12);
 export const clock = (s) => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");

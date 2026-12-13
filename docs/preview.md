@@ -19,6 +19,12 @@
 | Wire | 在 Wood 和 Wire 之间切换，调节共鸣板耦合。 |
 | Piano | 试用 Concert、Felt 和 Open lid，调整琴槌硬度和同音弦拍频。 |
 | F308 Model | 独立校准的 88 键钢琴，支持力度、延音踏板和弱音踏板。详见 [F308](f308.md)。 |
+| D274 | 从 Recital 切到 Close touch 和 Distant rows，比较琴槌、琴体与空间。 |
+| Luce-Violin | Arco 适合钢琴 MIDI。用 Cantabile 弹连音，调制轮可加深揉弦。 |
+| LumeReed | 萤簧。用 Glow 调整泛音，试着按住和弦并推起调制轮。 |
+| LumeGrove | 绒林。Root 控制低弦，Choir 控制稍后浮出的合声。 |
+
+内置乐器按[统一的出厂电平](build.md#出厂响度)打包。要在旧工程里试听新电平，先保留工程副本，再用 Load 重新打开新版乐器包。
 
 ## 范围
 

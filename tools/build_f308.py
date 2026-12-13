@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 from f308_board import BOARD
+from factory import calibrate
 from pack import cpp_module, pack, root
 
 from instruments import control
@@ -335,13 +336,13 @@ def header(path, folder, scan=None):
     print(offset, "poles", len(velocities), "velocity knots")
 
 
-def build(folder, output, scan=None, wasm_only=False):
+def build(folder, output, scan=None, wasm_only=False, reference_level=False):
     output.mkdir(parents=True, exist_ok=True)
     header(output / "F308Modes.h", folder, scan)
-    return package(output, wasm_only)
+    return package(output, wasm_only, reference_level)
 
 
-def package(output, wasm_only=False):
+def package(output, wasm_only=False, reference_level=False):
     module = cpp_module(
         root / "instruments/piano/f308.cpp",
         output,
@@ -372,6 +373,9 @@ def package(output, wasm_only=False):
             "portableEntry": True,
         },
     }
+    # The intermediate model must match the recordings before factory trim.
+    if not reference_level:
+        calibrate(manifest)
     target = output / "F308 Model.kotone"
     pack(manifest, {"f308": module}, target)
     print(target, target.stat().st_size)
@@ -388,8 +392,13 @@ if __name__ == "__main__":
         "--reuse-header", action="store_true", help="Use existing F308Modes.h in --out"
     )
     parser.add_argument("--wasm-only", action="store_true")
+    parser.add_argument(
+        "--reference-level",
+        action="store_true",
+        help="Keep untrimmed levels for fitting",
+    )
     args = parser.parse_args()
     if args.reuse_header:
-        package(args.out, args.wasm_only)
+        package(args.out, args.wasm_only, args.reference_level)
     else:
-        build(args.fit, args.out, args.scan, args.wasm_only)
+        build(args.fit, args.out, args.scan, args.wasm_only, args.reference_level)

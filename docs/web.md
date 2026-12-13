@@ -2,7 +2,9 @@
 
 ## 启动完整播放器
 
-先按[源码构建](../README.md#从源码生成乐器)准备 Glass、Wire、Piano，并按 [F308 构建说明](f308.md) 生成默认乐器。四个包放在 `build/dist/`，默认文件名为 `F308 Model.kotone`、`Piano.kotone`、`Glass.kotone` 和 `Wire.kotone`。F308 校准产物不随源码分发。
+先按[源码构建](../README.md#从源码生成乐器)准备 Glass、Wire、Piano，并按 [F308 构建说明](f308.md) 生成默认乐器。这四个基础包放在 `build/dist/`，默认文件名为 `F308 Model.kotone`、`Piano.kotone`、`Glass.kotone` 和 `Wire.kotone`。F308 校准产物不随源码分发。
+
+完整曲库还包括 D-274 Resonance、Luce II、萤簧 Lume Reed 和绒林 Lume Grove。用[乐器打包工具](build.md#出厂响度)把它们放进 `build/dist/`，文件名依次为 `D274.kotone`、`Luce-Violin.kotone`、`LumeReed.kotone` 和 `LumeGrove.kotone`。网页构建时会加入目录里已有的乐器。缺少某件时保留它的链接编号。打开指向缺失乐器的链接会回到 F308。
 
 从仓库根目录执行以下命令。使用 Node.js 22 或更高版本和 Python 3.12 或更高版本。
 

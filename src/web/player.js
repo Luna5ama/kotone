@@ -1,4 +1,4 @@
-import { library, instruments, readMidi, writeMidi, blank, timeline, at, clamp, clock } from "./midi.js";
+import { library, readMidi, writeMidi, blank, timeline, at, clamp, clock } from "./midi.js";
 import {
   $,
   all,
@@ -18,7 +18,7 @@ import {
   range,
 } from "./ui.js";
 import { Transport } from "./transport.js";
-import { Rack } from "./instruments.js";
+import { Rack, instruments } from "./instruments.js";
 import { Stage } from "./stage.js";
 import { Roll } from "./roll.js";
 import { Input } from "./input.js";

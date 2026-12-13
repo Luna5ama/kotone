@@ -1,0 +1,24 @@
+Kotone instruments
+
+D-274 · Resonance
+The bitKlavier Grand, Princeton University, January 2021
+https://bitklavier.com/the-bitklavier-grand/
+https://archive.org/details/bitKlavierGrand_StageLidORTF_48k24b
+https://archive.org/details/bitKlavierGrand_HarpOmni_48k24b
+https://archive.org/details/bitKlavierGrand_PianoBar_48k24b
+Recording by Andrés Villalta, piano by Matt Wang, produced by Dan Trueman.
+Editing and noise reduction by Jeff Gordon, Katie Chou, Christien Ayers,
+Matt Wang and Dan Trueman. Supported by the Princeton University Department
+of Music and the Council for the Humanities.
+Recording license CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+The model uses windowed spectral analysis, fitted partials and decays,
+interpolated response parameters and adjusted output levels. The package
+contains synthesis parameters only. No recorded audio is distributed.
+
+Luce II · Arco Violin
+Reference performances for the bridge response and bow transitions
+University of Iowa Musical Instrument Samples, Violin 2012, Leonid Iogansen
+https://theremin.music.uiowa.edu/MISviolin2012.html
+Queen Mary University of London, Bach Partita 2, Allemanda, 18 April 2013
+https://commons.wikimedia.org/wiki/File:Bach_Partita_2_-_Allemanda_-_18-04-2013.ogg
+The model synthesizes the string and body motion. No recording is included.

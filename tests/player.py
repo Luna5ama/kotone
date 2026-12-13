@@ -42,6 +42,76 @@ def read_export(page, selector="#export"):
     return json.loads(result)
 
 
+def check_factory(page):
+    # The player can be built with only the four original instruments. Exercise
+    # every optional package installed in this distribution.
+    for name, title in [
+        ("F308 Model", "F308"),
+        ("Piano", "Piano"),
+        ("Glass", "Glass FM"),
+        ("Wire", "Wood & Wire"),
+        ("D274", "D-274"),
+        ("Luce-Violin", "Luce II"),
+        ("LumeReed", "Lume Reed"),
+        ("LumeGrove", "Lume Grove"),
+    ]:
+        path = ROOT / "build/dist" / (name + ".kotone")
+        if not path.is_file():
+            continue
+        desktop = json.loads(path.read_bytes())
+        for module in desktop["modules"].values():
+            module["bitcode"] = {}
+        assert desktop == json.loads((WEB / path.name).read_bytes()), name
+        page.locator("#instruments button").filter(has_text=title).first.click()
+        page.wait_for_function(
+            """([title, preset]) => document.querySelector('#instrumentName').textContent === title
+                && document.querySelector('#preset').value === preset""",
+            arg=[title, desktop["defaultPreset"]],
+        )
+        assert page.locator(".dial").count() == len(desktop["controls"])
+        preset = next(
+            p for p in desktop["presets"] if p["id"] == desktop["defaultPreset"]
+        )
+        for i, control in enumerate(desktop["controls"]):
+            if control["id"] in ("trim", "level", "gain"):
+                value = preset["values"][control["id"]]
+                assert value == control["default"]
+                field = page.locator(".knob input").nth(i)
+                assert float(field.input_value()) == value
+                field.fill("0")
+                field.press("Enter")
+                page.click("#reset")
+                assert float(field.input_value()) == value
+        # Repeated notes share a final release in the sequencer. A live input
+        # holding the same key must keep sounding until it too is released.
+        attack, held, tail = page.evaluate(
+            """async file => {
+            const {loadInstrument} = await import("./kotone.js");
+            const ctx = new OfflineAudioContext(2, 48000 * 4, 48000);
+            const synth = await loadInstrument(ctx, await (await fetch(file)).json());
+            synth.node.connect(ctx.destination);
+            synth.note(64, .8, .1);
+            synth.note(64, .7, .24);
+            synth.note(64, .9, .36, true);
+            synth.note(64, 0, .55);
+            synth.note(64, 0, .96, true);
+            await synth.flush();
+            const sound = (await ctx.startRendering()).getChannelData(0);
+            synth.dispose();
+            const peak = (a,b) => sound.subarray(48000*a, 48000*b)
+                .reduce((x,y) => Math.max(x, Math.abs(y)), 0);
+            return [peak(.1,.5), peak(.8,.96), peak(3,4)];
+        }""",
+            path.name,
+        )
+        assert 0.001 < attack < 1 and held > 0.001 and tail < 0.001, (
+            name,
+            attack,
+            held,
+            tail,
+        )
+
+
 def exercise(page, url):
     page.set_default_timeout(10000)
     # Observe the actual signal before --mute-audio. Only the external MIDI port is simulated.
@@ -115,7 +185,8 @@ def exercise(page, url):
     page.locator(".knob input").first.fill("1.1")
     page.locator(".knob input").first.press("Enter")
     assert page.locator(".dial").first.get_attribute("aria-valuenow") == "1.1"
-    page.locator("#instruments button").nth(2).click()
+    check_factory(page)
+    page.locator("#instruments button").filter(has_text="Glass FM").click()
     page.wait_for_function(
         "document.querySelector('#instrumentName').textContent==='Glass FM'"
     )

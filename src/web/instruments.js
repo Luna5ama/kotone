@@ -1,5 +1,13 @@
-import { instruments, clamp } from "./midi.js";
+import { clamp } from "./midi.js";
 import { $, tr, button, active, element, click, prefs, options, error, toast } from "./ui.js";
+
+export const instruments = KOTONE_INSTRUMENTS;
+
+// Some packages supply paired Chinese and English names in the same field.
+function labelFor(name) {
+  const pair = /^([\u3400-\u9fff]+)\s{2,}(?:·\s+)?(.+)$/.exec(name);
+  return pair ? pair[prefs.language === "zh" ? 1 : 2] : tr(name);
+}
 
 const packages = new Map();
 function load(index) {
@@ -54,7 +62,9 @@ export class Rack {
       if (id !== this.nonce) return;
       if (!(await this.audio.install(pack, preset))) return;
       this.populate(pack, index, preset);
-      toast(this.pack.name + " · " + this.preset.name, 1350);
+      const name = labelFor(this.pack.name);
+      const label = labelFor(this.preset.name);
+      toast(name === label ? name : name + " · " + label, 1350);
     } finally {
       if (this.preset) $("preset").value = this.preset.id;
     }
@@ -95,15 +105,18 @@ export class Rack {
 
   draw() {
     if (!this.pack) return;
-    $("instrumentName").textContent = instruments[this.index]?.[1] ?? this.pack.name;
-    $("presetName").textContent = this.preset.name;
+    $("instrumentName").textContent = instruments[this.index]?.[1] ?? labelFor(this.pack.name);
+    $("presetName").textContent = labelFor(this.preset.name);
+    $("presetName").hidden = $("instrumentName").textContent === $("presetName").textContent;
     options(
       $("preset"),
-      this.pack.presets.map((p) => [p.id, p.name]),
+      this.pack.presets.map((p) => [p.id, labelFor(p.name)]),
       this.preset.id,
     );
     $("instruments").replaceChildren();
-    instruments.forEach(([, name, en, zh], i) => {
+    instruments.forEach((item, i) => {
+      if (!item) return;
+      const [, name, en, zh] = item;
       const b = button(
         $("instruments"),
         name,
@@ -123,7 +136,7 @@ export class Rack {
     const dial = element("div", null, el);
     dial.className = "dial";
     dial.tabIndex = 0;
-    const label = prefs.language === "zh" && c.id === "decay" && c.name === "Sustain" ? "延音" : tr(c.name);
+    const label = prefs.language === "zh" && c.id === "decay" && c.name === "Sustain" ? "延音" : labelFor(c.name);
     dial.setAttribute("role", "slider");
     dial.setAttribute("aria-label", label);
     dial.setAttribute("aria-valuemin", c.min);

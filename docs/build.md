@@ -75,3 +75,27 @@ extern "C" void kotone_v1(void* state, float* left, float* right,
 - parameters 是按 controls 数组排列的实际值。线性或对数映射，上限 128 个面板控件。slot 与数组位置独立。缺席的绑定休眠，槽位耗尽时新控件仍可本地调节。主动重绑写进工程。参数分段更新，滤波和平滑由乐器处理。
 - 模块必须提供确定的 ABI 和有效代码。宿主可从 Windows UCRT 解析数学函数。外部依赖需在打包前闭合。仅在入口本身可重定向时设置 dsp.portableEntry。LLVM ORC 在装载时进行本机编译，进程内复用最近八个模块。未实现跨进程目标缓存。当前编译可能短暂阻塞加载界面。
 - 只加载可信代码。清单检查不能保证二进制的正确性，错误的模块可能导致 DAW 退出。音频回调不应分配内存、阻塞或访问文件。
+
+## 出厂响度
+
+Glass、Piano 和 Wood & Wire 在合成算法的立体声输出端使用固定增益。F308 和 Luce II 的构建器直接设置输出旋钮和预设。F308 中间模型拟合录音时使用 `--reference-level` 保留参考电平，最终模型再应用出厂电平。
+
+已有成品时，按下面的方式导入。示例中的 `originals` 表示本地存放原始乐器的目录。可单独指定其中任一件。工具按包内的乐器标识识别型号，保留 Wasm 和各平台的 Bitcode，调整默认输出和各预设，保留预设间的增益差。重复执行同一配方不会叠加增益。
+
+```powershell
+python tools/factory.py "originals/F308 Model.kotone" "originals/D274 - Resonance.kotone" originals/Luce-II.kotone originals/LumeReed.kotone originals/LumeGrove.kotone
+npm --prefix src/web run build
+```
+
+VST3 直接打开 `build/dist/` 下的乐器，网页使用同一份包裁去 Bitcode 的副本。已经保存的工程快照、试听链接中的自定义旋钮和播放器主音量继续生效。D-274 等乐器的资料来源和改动说明见[乐器署名](../instruments/CREDITS.txt)。
+
+### 复测
+
+按 [F308 验收说明](f308.md)构建测试宿主，准备 Kotone VST3、网页的 Node 依赖和带 ebur128 的 FFmpeg。运行以下命令测量乐器的原始立体声输出。
+
+```powershell
+$files = (Get-ChildItem -Path build/dist/*.kotone).FullName
+python tests/loudness.py @files --jobs 4
+```
+
+测试宿主以 48 kHz、128 帧播放默认预设。每首内置 MIDI 完整渲染后保留两秒尾音，分别测量综合响度和真峰值。七首等权，综合响度的算术平均目标约为 −28.5 LUFS。结果写入 `build/loudness.json`。校准只改变每件乐器的固定输出增益，单首曲子的响度会随音域、速度、音长和踏板而变化。
