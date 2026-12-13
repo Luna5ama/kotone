@@ -26,16 +26,18 @@ knobs = [
     ("tail", "Release", "离弦后的衰减时间。"),
     ("space", "Room", "短室内反射与扩散尾音。"),
     ("gain", "Output", "总输出电平。"),
+    ("join", "Legato", "相邻音沿用弓速、揉弦和换指过渡的程度。零值独立起弓。"),
+    ("wood", "Body", "琴体木质共振和弦的横向耦合量。"),
 ]
 settings = [
-    ("arco", "Arco • Piano MIDI", [47, 42, 45, 44, 46, 42, 105]),
-    ("cantabile", "Cantabile • Solo", [54, 54, 61, 47, 58, 46, 111]),
-    ("silk", "Silk • Chamber", [33, 22, 29, 31, 34, 23, 98]),
+    ("arco", "Arco • Piano MIDI", [45, 42, 45, 42, 53, 46, 100, 93, 77]),
+    ("cantabile", "Cantabile • Solo", [49, 44, 59, 45, 64, 51, 98, 100, 86]),
+    ("silk", "Silk • Chamber", [32, 25, 31, 29, 47, 26, 101, 73, 57]),
 ]
 key = "arco"
 manifest = {
     "instrumentId": "org.kotone.violin.arco.luce.v1",
-    "name": "Luce • Arco Violin",
+    "name": "Luce II • Arco Violin",
     "dsp": {"abiVersion": 1, "stateVersion": 1, "portableEntry": True},
     "structures": [{"id": key}],
     "controls": [

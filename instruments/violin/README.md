@@ -1,14 +1,27 @@
-# Luce · Arco Violin
+# Luce II · Arco Violin
 
-给原样播放的钢琴 MIDI 设计的 96 声部弓弦模型。默认预设 Arco • Piano MIDI 支持独立持音、同键重叠、力度和 CC64。低于 G3 的声部保留钢琴音高，使用合成的长弦和下移的共振特性。长音自动揉弦和换弓。调制轮可加深揉弦，弯音范围为两个半音。
+给钢琴 MIDI 直接演奏的 96 声部弓弦模型。默认 Arco • Piano MIDI 使用原始音符、力度和 CC64，支持独立持音、同键重叠和踏板。低于 G3 的声部保留原音高，用长弦和下移的琴体辐射曲线扩展。高音也保留原音高，减少过高的泛音。持音自动揉弦和换弓。调制轮可加深揉弦，弯音范围为两个半音。
 
-按 [Kotone 构建说明](../../docs/build.md) 准备 Clang、WASI、Node 和 Python。从仓库根目录运行以下命令，输出目录可替换为自己的测试目录。
+## 演奏
+
+- Arco • Piano MIDI 兼顾快速重复和持续旋律。Cantabile • Solo 的揉弦更明显，收弓更长。Silk • Chamber 适合密集和弦。
+- Legato 控制相邻音的弓速、弦的振动、指尖换位和揉弦衔接。调到零后独立起弓。Body 改变琴体辐射和弦的第二个横向振动分量。Release 处理抬弓后的衰减，Room 控制室内反射。
+- 同一采样点的和弦不做换指。相邻音高的旋律可隔一个小间隙或略微重叠，模型不等待后续事件，也不会自动截掉仍按住的键。快速琶音和交错声部的判断有歧义。
+- 沿用 Luce 的 instrumentId、三个预设 ID 及前七个旋钮的顺序，新增两个参数置于末尾。需要保留旧音色时请保留原文件。
+
+## 构建
+
+按 [Kotone 构建说明](../../docs/build.md) 准备 Clang、WASI、Node 和 Python。在仓库根目录使用 PowerShell 7 无配置运行。
 
 ~~~powershell
 [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'Idle'
-python instruments/violin/build_arco.py --out build/luce-local
+python instruments/violin/build_arco.py --out build/luce-ii-local
 ~~~
 
-输出为 Luce-Violin.kotone。加 --wasm-only 可以排除 Windows Bitcode。默认构建只写入指定目录，首次使用的 WASI 工具链缓存由 tools/pack.py 管理。
+构建文件名为 Luce-Violin.kotone。发布时可直接命名为 Luce-II.kotone。加 --wasm-only 可以排除 Windows Bitcode。构建只写入指定输出目录，首次使用的工具链缓存由 tools/pack.py 管理。
 
-[arco.cpp](arco.cpp) 在锁定的亥姆霍兹运动附近，用弓速和弓压更新振动模态的两组正交分量。短波导模拟弓点至琴桥的有损往返，四根空弦和十二个琴体模态对总振动响应。琴桥辐射曲线参考 [University of Iowa 的小提琴运弓录音](https://theremin.music.uiowa.edu/MISviolin2012.html) 跨音高估计，并手工压低部分共振峰供和弦演奏。发声不需要录音。
+## 物理模型
+
+[arco.cpp](arco.cpp) 在锁定的亥姆霍兹运动附近，用弓速和弓压更新各模态的正交分量。短波导模拟弓点至琴桥的有损往返。第二个横向振动分量受琴桥负载影响，具有不同的建立速度、相位和损耗。四根空弦、桥后弦段和十二个琴体模态由所有声部共同驱动。收弓时高次泛音先衰减。使用平均化的弓弦摩擦模型，无法模拟所有失稳和换弦动作。
+
+琴桥辐射曲线参考 [University of Iowa 实琴音阶](https://theremin.music.uiowa.edu/MISviolin2012.html) 和 [QMUL 录制的巴赫 Allemanda](https://commons.wikimedia.org/wiki/File:Bach_Partita_2_-_Allemanda_-_18-04-2013.ogg)，从跨音高的泛音趋势估计后手工调校。发声不需要录音。
