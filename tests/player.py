@@ -134,7 +134,7 @@ def exercise(page, url):
     page.goto(url)
     page.wait_for_selector("#play:enabled")
     assert page.inner_text("#title") == "La Campanella · Short"
-    assert page.inner_text("#total") == "0:56"
+    assert page.inner_text("#total") == "1:47"
     assert page.is_visible("#credit")
     assert page.inner_text("#instrumentName") == "F308"
     assert page.locator("#space").get_attribute("data-quality") in {
@@ -220,7 +220,7 @@ def exercise(page, url):
     page.click("#edit")
     assert page.is_visible("#roll")
     short = read_export(page)
-    assert short["count"] == 931 and short["credit"]
+    assert short["count"] == 2053 and short["credit"]
     page.click("#new")
     assert not page.is_visible("#credit")
     box = page.locator("#roll").bounding_box()

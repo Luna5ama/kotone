@@ -13,7 +13,7 @@ import {
 } from "../src/web/midi.js";
 
 const noteCounts = {
-  liz_et3_short: 931,
+  liz_et3_short: 2053,
   liz_et3: 4144,
   liz_rhap02: 6760,
   mond_1: 1144,
@@ -60,12 +60,12 @@ test("the opening piece joins intact phrases of La Campanella and lets the last 
   };
   // Running status is a byte encoding choice and changes on export.
   const timing = (song) => song.events
-    .filter((e) => e.type === "setTempo" || controller(e))
+    .filter((e) => e.type === "setTempo" || e.type === "timeSignature" || controller(e))
     .map(({ running, ...event }) => event);
   const originalTiming = timing(full);
   const expected = [], changes = [];
   let offset = 0;
-  for (const [a, b] of [[1, 13], [96, 100], [134, 151]]) {
+  for (const [a, b] of [[1, 13], [96, 151]]) {
     const from = tick(a), to = tick(b), shift = offset - from;
     for (const note of full.notes) {
       if (note.tick < from || note.tick >= to) continue;
@@ -82,7 +82,7 @@ test("the opening piece joins intact phrases of La Campanella and lets the last 
   assert.deepEqual(short.notes, expected);
   assert.deepEqual(timing(short), changes);
   const score = timeline(short);
-  assert.ok(score.duration > 56 && score.duration < 57);
+  assert.ok(Math.abs(score.duration - 107) < 0.01);
   assert.equal(score.pedals.at(-1).value, 0);
   assert.ok(score.duration - score.pedals.at(-1).sec > 2);
   const edited = readMidi(writeMidi({ ...short, edited: true }), {});

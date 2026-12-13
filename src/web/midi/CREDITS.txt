@@ -7,8 +7,8 @@ https://creativecommons.org/licenses/by-sa/3.0/de/
 The seven full-length MIDI files are unmodified. Original notices are embedded in each file.
 
 liz_et3_short.mid   Franz Liszt, La Campanella · Short
-Kotone shortened Bernd Krueger's liz_et3.mid, joining measures 1–12, 96–99 and
-134 through the final chord and trimming the trailing silence. Original note
+Kotone shortened Bernd Krueger's liz_et3.mid, joining measures 1–12 and
+96 through the final chord and trimming the trailing silence. Original note
 timing, velocities, tempo and pedal events are preserved within each section.
 The short edition is also provided under CC BY-SA 3.0 DE.
 
