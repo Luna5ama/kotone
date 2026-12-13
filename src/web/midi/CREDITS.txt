@@ -1,0 +1,20 @@
+Original MIDI sequences by Bernd Krueger, Classical Piano Midi Page
+http://www.piano-midi.de/
+http://www.piano-midi.de/copy.htm
+Creative Commons Attribution-ShareAlike 3.0 Germany (CC BY-SA 3.0 DE)
+https://creativecommons.org/licenses/by-sa/3.0/de/
+
+The seven bundled MIDI files are unmodified. Original notices are embedded in each file.
+
+Franz Liszt
+liz_et3.mid     Grandes Etudes de Paganini No. 3, La Campanella
+liz_rhap02.mid  Hungarian Rhapsody No. 2
+
+Ludwig van Beethoven
+mond_1.mid      Sonata No. 14 in C-sharp minor, Op. 27 No. 2, I. Adagio sostenuto
+mond_2.mid      Sonata No. 14 in C-sharp minor, Op. 27 No. 2, II. Allegretto
+mond_3.mid      Sonata No. 14 in C-sharp minor, Op. 27 No. 2, III. Presto agitato
+elise.mid       Für Elise
+
+Claude Debussy
+deb_clai.mid    Suite bergamasque, Clair de lune

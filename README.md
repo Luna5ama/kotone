@@ -3,7 +3,7 @@
 Kotone 让同一件合成乐器在 Windows VST3 和浏览器里演奏。一个 `.kotone` 文件包含算法、控件和预设。每种合成结构都带有 WebAssembly，也能附带不同平台的 LLVM Bitcode。
 
 - **在 DAW 中演奏**　[Windows x64 插件](docs/preview.md) 优先使用本机 Bitcode。没有匹配模块或 LLVM 不可用时，插件用内置的 Wasmtime 演奏。详见[后端选择与旧工程兼容](docs/runtime.md)。
-- **接入网页**　[浏览器引擎](docs/web.md) 用 JavaScript 和 AudioWorklet 在本机运行 Wasm。可以读取本地文件，也可以从静态站点加载。当前只提供合成接口，不含播放器 UI。
+- **在浏览器中试听**　[网页版播放器](docs/web.md) 默认用 F308 演奏《钟》。支持 3D 悬浮键盘、钢琴卷帘、Web MIDI 录制、本地文件和 MIDI 导出。音频由本机的 Wasm 与 AudioWorklet 实时合成，也可以单独使用[合成引擎](docs/web.md#接入现有页面)。
 - **设计乐器**　[工具链与 ABI](docs/build.md) 说明如何编译 C++ 或 Rust、打包多个目标、导出预设和验证音频。[设计说明](docs/design.md) 记录自动化、文件跟随和工程快照的约定。
 
 只打开可信乐器。本机代码在 DAW 进程中执行，Wasm 也没有计算时间上限。
@@ -34,4 +34,4 @@ python tools/fit_piano.py
 
 `instruments/` 按类别存放乐器，`src/` 包含插件与浏览器引擎，`tools/` 用于编译和校准，`tests/` 包含打包、浏览器与宿主验证。`docs/` 提供接入和构建说明，`.vela/` 保存项目配置。
 
-[GNU GPL v3](LICENSE)
+[GNU GPL v3](LICENSE) · 七首内置 MIDI 由 [Bernd Krueger](http://www.piano-midi.de/) 制作，按 [CC BY-SA 3.0 DE](https://creativecommons.org/licenses/by-sa/3.0/de/) 提供。[曲目与来源](src/web/midi/CREDITS.txt)

@@ -1,0 +1,305 @@
+"""Browser regression for the built player. Audio runs through the real Wasm worklet."""
+
+import argparse
+import json
+import subprocess
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+WEB = ROOT / "build/web"
+OUT = ROOT / "build/player-test"
+
+
+class Quiet(SimpleHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+
+def read_export(page, selector="#export"):
+    with page.expect_download() as download:
+        page.click(selector)
+    path = download.value.path()
+    result = subprocess.check_output(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            """import fs from 'node:fs';
+         import {readMidi} from './src/web/midi.js';
+         const song=readMidi(fs.readFileSync(process.argv[1]),{});
+         console.log(JSON.stringify({count:song.notes.length,notes:song.notes.slice(0,12),
+           events:song.events.filter(e=>['controller','pitchBend'].includes(e.type)).slice(0,10),
+           credit:song.events.some(e=>e.type==='copyrightNotice')}))""",
+            str(path),
+        ],
+        cwd=ROOT,
+    )
+    return json.loads(result)
+
+
+def exercise(page, url):
+    page.set_default_timeout(10000)
+    # Observe the actual signal before --mute-audio. Only the external MIDI port is simulated.
+    page.add_init_script("""
+      const create = AudioContext.prototype.createAnalyser;
+      AudioContext.prototype.createAnalyser = function(...args) {
+        const meter = create.apply(this,args);
+        window.signal = () => {
+          const a = new Float32Array(meter.fftSize);
+          meter.getFloatTimeDomainData(a);
+          return Math.max(...a.map(Math.abs));
+        };
+        return meter;
+      };
+      window.port = { id:"test", name:"Virtual input", state:"connected" };
+      Object.defineProperty(navigator, "requestMIDIAccess", { value:async () => ({
+        inputs: new Map([["test",window.port]])
+      })});
+    """)
+    page.goto(url)
+    page.wait_for_selector("#play:enabled")
+    assert page.inner_text("#title") == "La Campanella"
+    assert page.inner_text("#instrumentName") == "F308"
+    assert page.locator("#space").get_attribute("data-quality") in {
+        "high",
+        "medium",
+        "ultra",
+        "low",
+    }
+    assert page.evaluate(
+        "document.querySelector('#space').getContext('webgl2') !== null"
+    )
+    page.screenshot(path=OUT / "player.png")
+    page.mouse.move(640, 555)
+    page.mouse.down()
+    page.wait_for_function("window.signal && window.signal()>0.00001")
+    page.mouse.up()
+    page.click("#play")
+    page.wait_for_function("window.signal && window.signal()>0.00001")
+    page.wait_for_function("document.body.classList.contains('idle')")
+    page.mouse.move(70, 20)
+    page.click("#instrumentButton")
+    assert page.locator(".dial").count() == 16
+    page.select_option("#preset", label="Felt")
+    page.wait_for_function("document.querySelector('#presetName').textContent==='Felt'")
+    page.locator(".knob input").first.fill("1.1")
+    page.locator(".knob input").first.press("Enter")
+    assert page.locator(".dial").first.get_attribute("aria-valuenow") == "1.1"
+    page.locator("#instruments button").nth(2).click()
+    page.wait_for_function(
+        "document.querySelector('#instrumentName').textContent==='Glass FM'"
+    )
+    page.wait_for_function("signal()>0.00001")
+    assert page.locator(".dial").count() == 3
+    page.set_input_files("#pack", ROOT / "build/dist/Piano.kotone")
+    page.wait_for_function(
+        "document.querySelector('#instrumentName').textContent==='Piano'"
+    )
+    assert page.locator(".dial").count() == 7
+    page.set_input_files(
+        "#pack", {"name": "bad.kotone", "mimeType": "text/plain", "buffer": b"{}"}
+    )
+    page.wait_for_function(
+        "document.querySelector('#message').textContent.includes('Unsupported')"
+    )
+    assert page.inner_text("#instrumentName") == "Piano"
+    page.click("#close")
+    page.click("#mute")
+    page.wait_for_function("signal()<1e-6")
+    page.click("#mute")
+    page.wait_for_function("signal()>1e-5")
+    page.click("#speed")
+    page.locator("#speeds button").nth(3).click()
+    assert page.inner_text("#speed").startswith("1.25")
+    page.click("#close")
+    page.click("#play")
+    page.wait_for_function("signal()===0")
+    page.click("#edit")
+    assert page.is_visible("#roll")
+    assert read_export(page)["count"] == 4144
+    page.click("#new")
+    assert not page.is_visible("#credit")
+    box = page.locator("#roll").bounding_box()
+    x = box["x"] + 112
+    y = box["y"] + 127
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 110, y, steps=4)
+    page.mouse.up()
+    result = read_export(page)
+    assert result["count"] == 1 and not result["credit"], result
+    note = result["notes"][0]
+    assert note["end"] - note["tick"] >= 480
+    page.mouse.click(x + 12, box["y"] + box["height"] - 12)
+    altered = read_export(page)
+    assert altered["notes"][0]["velocity"] < note["velocity"], altered
+    page.click("#undo")
+    page.click("#undo")
+    assert read_export(page)["count"] == 0
+    page.click("#redo")
+    assert read_export(page)["count"] == 1
+    page.select_option("#lane", "sustain")
+    page.mouse.click(x + 80, box["y"] + box["height"] - 65)
+    assert read_export(page)["events"][0]["controllerType"] == 64
+    page.reload()
+    page.wait_for_selector("#play:enabled")
+    page.click("#libraryButton")
+    page.click("#recover")
+    assert read_export(page)["count"] == 1
+    page.set_input_files("#midi", WEB / "midi/elise.mid")
+    page.wait_for_function("document.title.startsWith('elise')")
+    assert not page.is_visible("#credit")
+    assert read_export(page)["count"] == 1041
+    page.evaluate("""async () => {
+        const dt = new DataTransfer();
+        for (const file of ['Wire.kotone','midi/mond_1.mid']) {
+            const blob = await (await fetch(file)).blob();
+            dt.items.add(new File([blob],file.split('/').pop()));
+        }
+        document.dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true}));
+    }""")
+    page.wait_for_function(
+        "document.title.startsWith('mond_1') && document.querySelector('#instrumentName').textContent==='Wood & Wire'"
+    )
+    page.click("#instrumentButton")
+    page.locator("#instruments button").first.click()
+    page.wait_for_function(
+        "document.querySelector('#instrumentName').textContent==='F308'"
+    )
+    page.click("#close")
+    page.click("#libraryButton")
+    assert page.locator("#songs button").count() == 7
+    page.locator("#songs button").last.click()
+    page.wait_for_function("document.title.startsWith('Clair de lune')")
+    assert page.is_visible("#credit")
+    page.click("#loop")
+    page.click("#setA")
+    page.locator("#seek").evaluate(
+        "el=>{el.value=.004;el.dispatchEvent(new Event('input'))}"
+    )
+    page.click("#setB")
+    assert page.is_visible("#region")
+    page.click("#close")
+    page.click("#play")
+    page.wait_for_timeout(1430)
+    assert page.inner_text("#elapsed") == "0:00"
+    page.click("#play")
+    page.click("#record")
+    page.click("#recordNew")
+    page.wait_for_selector("#recStatus")
+    page.keyboard.down("a")
+    page.wait_for_function("signal()>1e-5")
+    page.keyboard.up("a")
+    page.click("#live")
+    page.click("#connect")
+    page.wait_for_selector("#devices")
+    page.evaluate("""() => {
+      port.onmidimessage({data:[0x91,67,110]});
+      port.onmidimessage({data:[0xb1,64,127]});
+      port.onmidimessage({data:[0xe1,0,72]});
+    }""")
+    page.wait_for_timeout(190)
+    page.evaluate("port.onmidimessage({data:[0x81,67,0]})")
+    page.click("#close")
+    page.click("#record")
+    page.click("#edit")
+    recording = read_export(page)
+    assert [n["key"] for n in recording["notes"]] == [60, 67], recording
+    assert (
+        recording["notes"][1]["velocity"] == 110
+        and recording["notes"][1]["channel"] == 1
+    )
+    assert any(
+        e["type"] == "pitchBend" and e["value"] == 1024 for e in recording["events"]
+    )
+    assert any(
+        e.get("controllerType") == 64 and e["value"] == 127 for e in recording["events"]
+    )
+    page.click("#record")
+    page.click("#overdub")
+    page.wait_for_selector("#recStatus")
+    page.keyboard.press("d", delay=110)
+    page.click("#record")
+    assert read_export(page)["count"] == 3
+    page.click("#performance")
+    page.mouse.move(368, 270)
+    page.mouse.down()
+    page.mouse.move(438, 290, steps=3)
+    page.mouse.up()
+    page.wait_for_function(
+        "JSON.parse(localStorage['kotone:settings']).camera==='free'"
+    )
+    zoom = page.evaluate("JSON.parse(localStorage['kotone:settings']).pose.zoom")
+    page.mouse.wheel(0, -78)
+    page.wait_for_function(
+        "old=>JSON.parse(localStorage['kotone:settings']).pose.zoom < old", arg=zoom
+    )
+    page.click("[data-panel=settings]")
+    page.select_option("#quality", "low")
+    page.select_option("#language", "zh")
+    page.check("#reduce")
+    page.reload()
+    page.wait_for_selector("#play:enabled")
+    assert page.locator("html").get_attribute("lang") == "zh-CN"
+    assert page.locator("#space").get_attribute("data-quality") == "low"
+    assert page.evaluate("JSON.parse(localStorage['kotone:settings']).reduce")
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_timeout(250)
+    page.touchscreen.tap(192, 495)
+    page.wait_for_function("window.signal && signal()>1e-5")
+    page.click("#libraryButton")
+    page.wait_for_selector("#songs")
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    page.screenshot(path=OUT / "mobile.png")
+    page.click("#close")
+    page.click("#edit")
+    page.screenshot(path=OUT / "editor.png")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--channel", default="chrome")
+    args = parser.parse_args()
+    OUT.mkdir(exist_ok=True, parents=True)
+    with ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=WEB)) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_port}/"
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(
+                channel=args.channel,
+                args=["--mute-audio", "--enable-unsafe-swiftshader"],
+            )
+            print(browser.version, url, flush=True)
+            page = browser.new_page(
+                viewport={"width": 1280, "height": 800}, has_touch=True
+            )
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.on(
+                "console",
+                lambda e: errors.append(e.text) if e.type == "error" else None,
+            )
+            try:
+                exercise(page, url)
+                assert not errors, errors
+                print(
+                    "PASS player, local audio, instruments, editing, recording, export and recovery"
+                )
+            except Exception:
+                page.screenshot(path=OUT / "failed.png")
+                (OUT / "failed.html").write_text(page.content(), encoding="utf-8")
+                (OUT / "errors.txt").write_text("\n".join(errors), encoding="utf-8")
+                print(errors)
+                raise
+            finally:
+                browser.close()
+                server.shutdown()
+
+
+if __name__ == "__main__":
+    main()

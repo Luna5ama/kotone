@@ -1,4 +1,30 @@
-# 浏览器合成引擎
+# 网页播放器和合成引擎
+
+## 启动完整播放器
+
+先按[源码构建](../README.md#从源码生成乐器)准备 Glass、Wire、Piano，并按 [F308 构建说明](f308.md) 生成默认乐器。四个包放在 `build/dist/`，默认文件名为 `F308 Model.kotone`、`Piano.kotone`、`Glass.kotone` 和 `Wire.kotone`。F308 校准产物不随源码分发。
+
+从仓库根目录执行以下命令。使用 Node.js 22 或更高版本和 Python 3.12 或更高版本。
+
+```sh
+npm --prefix src/web ci
+npm --prefix src/web run build
+python -m http.server 8360 --bind 127.0.0.1 --directory build/web
+```
+
+打开 [Kotone](http://127.0.0.1:8360/) 并点播放。浏览器会在用户操作后启动音频。已有打包站点时只需用静态服务器提供解压后的目录。部署时保留全部相对路径，通过 HTTPS 提供文件并为 JS 模块设置正确的 MIME 类型。网站没有外部运行时依赖或远程合成服务。本地乐器和 MIDI 留在浏览器里。
+
+## 试听和编辑
+
+- **演奏**　默认用 F308 Concert 演奏李斯特《钟》。时间对应三维空间中的纵深，琴键和相机沿乐谱前进。播放时将鼠标移到画面中间或静止片刻即可隐藏控件，移到上下边缘或轻触恢复。点相机可选机位，拖动空白处旋转、滚轮缩放。设置中可切换中英文、画质、颜色和减少动态效果。三维视图需要 WebGL 2，无 WebGL 2 时改用卷帘。
+- **乐器**　点击右上角乐器名选择内置乐器、预设或本地 `.kotone`。上下拖动旋钮，Shift 微调，双击复位，也可直接输入数值。A/B 分别保留两组参数。播放中切换乐器会保持位置并重新触发还在按住的键。
+- **曲库**　点击 Library 可换曲、新建、导入、导出、恢复最近一次编辑草稿。也可直接拖放 MIDI 或乐器。未修改的内置曲目可复制试听链接，链接包含曲目、位置、内置乐器、预设和旋钮值。收件人需要能访问同一站点。音量、语言、画质和相机偏好保存在本机。请导出 MIDI 长期保存，浏览器本地草稿只有一份。
+- **播放**　空格播放或暂停。点击速度倍数调整到 0.25–2 倍。循环菜单可选单曲重复或曲库连播，也可分别在播放头处设 A 和 B。F 在普通浏览模式切换全屏。
+- **钢琴卷帘**　横向按节拍显示和编辑。左键写入、拖动音符或右边缘、右键擦除、Ctrl 框选、Shift 拖动复制、Delete 删除。滚轮上下滚动，Shift 横滚，Ctrl 缩放时间，Alt 缩放音高。触控可用选择和平移工具。下方控制轨可改力度、CC64 延音、CC1 调制和弯音。Ctrl+Z / Ctrl+Y 撤销和重做，Ctrl+S 导出。支持有 PPQ 时基的 SMF 0 和 1，保留轨道、速度变化、拍号和版权等事件。试听时所有轨道由当前一件乐器发声。
+- **实时输入**　点琴键或用 A W S E D F T G Y H U J K 等键弹奏，Z / X 移八度，Shift 延音。用右下键盘按钮进入实时演奏，可固定全键盘视角和调力度。键盘输入或录制期间 F 用于弹奏。连接外设时选择支持 Web MIDI 的浏览器，允许访问并选择端口。红色录制按钮可新录或叠录，再按一次结束。录制保留力度、通道和踏板等消息，按原时值写入，导出为 MIDI。
+- **曲目来源**　七首内置 MIDI 来自 [Bernd Krueger 的 Classical Piano Midi Page](http://www.piano-midi.de/)，按 [CC BY-SA 3.0 DE](https://creativecommons.org/licenses/by-sa/3.0/de/) 提供。参见[原站说明](http://www.piano-midi.de/copy.htm)和[曲目清单](../src/web/midi/CREDITS.txt)。内置文件原样打包。导出保留原版权事件，为曲库曲目写入来源与许可，并在有编辑时标明修改。用户自带 MIDI 不会套用曲库署名。
+
+## 仅使用引擎
 
 将 [kotone.js](../src/web/kotone.js) 和 [processor.js](../src/web/processor.js) 放在同一静态目录，通过 HTTPS 或 localhost 加载。页面需要支持 ES 模块、WebAssembly、AudioWorklet 和乐器使用的 Wasm 特性（例如 SIMD128）。所有 DSP 在浏览器内执行，无需服务端渲染、音频文件或界面框架。浏览器只编译当前预设对应的 Wasm，忽略可选的 LLVM Bitcode。缺少 Wasm 时加载失败。
 
@@ -42,14 +68,17 @@ export async function playGlass() {
 ## 调用约定
 
 - `await loadInstrument(context, source, presetId?)` 接受包的 JSON 文本或已解析对象，省略预设 ID 时取 defaultPreset。返回 name、controls、presets、preset 和双声道 AudioWorkletNode（node），由调用方连接输出。
-- `note(key, velocity, when?)` 使用 MIDI 键号 0–127 和力度 0–1。力度为 0 表示松键。可用 `control(id, value, when?)` 设置控件实际值，范围由 min 和 max 指定。
+- `note(key, velocity, when?, live = false)` 使用 MIDI 键号 0–127 和力度 0–1。力度为 0 表示松键。可用 `control(id, value, when?)` 设置控件实际值，范围由 min 和 max 指定。
+- 同一个键同时来自乐谱和实时输入时，实时输入传 `live = true`，两边都松开才结束该音。`reset()` 清除声音和预排事件并保留旋钮，适用于跳转。传入 `reset(when)` 时在指定采样点重置乐谱声音，保留实时按键与之后预排的事件，可用于循环。
 - `sustain(value, when?)`、`modulation(value, when?)` 接受 0–1，`bend(value, when?)` 接受 −1 至 1，`tempo(bpm, when?)` 接受正数。具体响应取决于乐器。
 - when 使用音频上下文的绝对秒数。省略时尽快执行，迟到的事件在下一个可用采样点执行。预排乐句时留出消息传递时间。同一采样点按发送顺序处理。使用 OfflineAudioContext 时，排完事件后先 `await synth.flush()`，再调用 `context.startRendering()`。
 - 换预设时，用同一上下文和包创建新实例，成功后再断开旧实例。调用 `synth.dispose()` 会立即切断尾音并释放节点。所有实例用完后调用 `await context.close()`。运行期错误可监听 node 的 processorerror 事件。
 
 ## 浏览器回归测试
 
-安装 Python Playwright 和本机 Chrome，先构建乐器包。从仓库根目录运行下列命令。也可以附加 `--channel msedge`。
+完整播放器构建后，运行 `npm --prefix src/web test`。它使用 Node.js 验证七首曲目的导入、时间映射和导出，再用 Python Playwright 在临时回环地址加载真实构建。浏览器测试使用本机 Chrome，静音前读取音频，模拟外部 MIDI 输入端口，并检查播放、换乐器、触摸、编辑、录制、导出和恢复。截图和失败时的页面保存在 `build/player-test/`。
+
+单独测试引擎时，安装 Python Playwright 和本机 Chrome，先构建乐器包。从仓库根目录运行下列命令。也可以附加 `--channel msedge`。
 
 ```powershell
 python -m pip install playwright

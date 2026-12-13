@@ -14,16 +14,30 @@ class KotoneProcessor extends AudioWorkletProcessor {
     if (end > memory.buffer.byteLength) {
       memory.grow(Math.ceil((end - memory.buffer.byteLength) / 65536));
     }
-    new Uint8Array(memory.buffer, this.state, stateBytes).fill(0);
+    this.dsp = new Uint8Array(memory.buffer, this.state, stateBytes);
+    this.dsp.fill(0);
     this.knobs = new Float32Array(memory.buffer, this.params, 128);
     this.knobs.set(values);
     this.l = new Float32Array(memory.buffer, this.left, block);
     this.r = new Float32Array(memory.buffer, this.right, block);
     this.events = [];
+    this.live = new Float32Array(128);
+    this.sequence = new Float32Array(128);
     this.port.onmessage = ({ data }) => {
       if (data === null) {
         this.closed = true;
         this.port.close();
+        return;
+      }
+      if (data === "reset") {
+        // Seeking must discard both lookahead events and ringing voices, but keep the knobs.
+        for (const queued of this.events) {
+          if (queued.index >= 0 && queued.frame <= currentFrame + block) this.knobs[queued.index] = queued.value;
+        }
+        this.events.length = 0;
+        this.dsp.fill(0);
+        this.live.fill(0);
+        this.sequence.fill(0);
         return;
       }
       if (data === "flush") {
@@ -45,9 +59,24 @@ class KotoneProcessor extends AudioWorkletProcessor {
       const next = this.events[0];
       if (next && next.frame <= currentFrame + offset) {
         this.events.shift();
-        if (next.index >= 0) {
+        if (next.key === -6) {
+          // An in-flight loop repeats on an exact sample. Keep subsequent scheduled events.
+          this.dsp.fill(0);
+          this.sequence.fill(0);
+          for (let key = 0; key < 128; ++key) {
+            if (this.live[key]) this.render(this.state, this.left, this.right, 0, sampleRate, this.params,
+              key, 440 * 2 ** ((key - 69) / 12), this.live[key]);
+          }
+        } else if (next.index >= 0) {
           this.knobs[next.index] = next.value;
         } else {
+          if (next.key >= 0) {
+            // A key can be held by both a physical input and the sequencer.
+            const own = next.live ? this.live : this.sequence;
+            const other = next.live ? this.sequence : this.live;
+            own[next.key] = next.value;
+            if (!next.value && other[next.key]) continue;
+          }
           const hz = next.key < 0 ? 0 : 440 * 2 ** ((next.key - 69) / 12);
           this.render(this.state, this.left, this.right, 0, sampleRate, this.params,
             next.key, hz, next.value);

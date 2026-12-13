@@ -1,0 +1,17 @@
+{
+  "name": "kotone-player",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "python ../../tools/web_dist.py --player",
+    "test": "node --test ../../tests/midi.test.mjs && python ../../tests/player.py"
+  },
+  "dependencies": {
+    "three": "0.180.0",
+    "lucide": "0.544.0",
+    "midi-file": "1.2.4"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.10"
+  }
+}

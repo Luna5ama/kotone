@@ -87,19 +87,19 @@ export async function loadInstrument(context, source, presetId) {
   node.addEventListener("processorerror", dispose);
   await flush();
 
-  function send(when, key, value, index = -1) {
+  function send(when, key, value, index = -1, live = false) {
     check(!closed, "Kotone instrument has been disposed");
     const frame = Math.round((when ?? context.currentTime) * context.sampleRate);
     check(Number.isSafeInteger(frame) && frame >= 0, "Invalid event time");
-    node.port.postMessage({ frame, key, value, index });
+    node.port.postMessage({ frame, key, value, index, live });
   }
 
   return {
     node, name: pack.name, controls, presets, preset,
-    note(key, velocity, when) {
+    note(key, velocity, when, live = false) {
       check(Number.isInteger(key) && inRange(key, 0, 127) && inRange(velocity, 0, 1),
         "Invalid note");
-      send(when, key, velocity);
+      send(when, key, velocity, -1, live);
     },
     control(id, value, when) {
       const index = indices.get(id);
@@ -122,6 +122,11 @@ export async function loadInstrument(context, source, presetId) {
     tempo(bpm, when) {
       check(Number.isFinite(bpm) && bpm > 0, "Invalid tempo");
       send(when, -4, bpm);
+    },
+    reset(when) {
+      check(!closed, "Kotone instrument has been disposed");
+      if (when == null) node.port.postMessage("reset");
+      else send(when, -6, 0);
     },
     flush,
     dispose
