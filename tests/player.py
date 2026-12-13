@@ -393,6 +393,44 @@ def exercise(page, url):
     page.screenshot(path=OUT / "editor.png")
 
 
+def check_blocked(pw, channel, url):
+    browser = pw.chromium.launch(
+        channel=channel,
+        args=["--mute-audio", "--enable-unsafe-swiftshader",
+              "--autoplay-policy=document-user-activation-required"],
+    )
+    try:
+        playing = "document.body.classList.contains('playing')"
+        for touch in (False, True):
+            page = browser.new_page(viewport={"width": 1280, "height": 800}, has_touch=touch)
+            page.set_default_timeout(12000)
+            page.goto(url + "#song=elise&t=12")
+            page.wait_for_selector("#startHint")
+            page.wait_for_timeout(800)
+            assert page.inner_text("#elapsed") == "0:12"
+            assert not page.evaluate(playing)
+            if touch:
+                page.touchscreen.tap(200, 310)
+            else:
+                page.mouse.move(180, 300)
+                page.mouse.down()
+                page.mouse.move(260, 325)
+                page.mouse.up()
+                assert page.is_visible("#startHint")
+                page.mouse.click(180, 300)
+            page.wait_for_function(playing)
+            page.wait_for_function("document.querySelector('#elapsed').textContent !== '0:12'")
+            assert page.is_hidden("#startHint")
+            page.click("#play")
+            page.mouse.click(180, 300)
+            page.wait_for_timeout(300)
+            assert not page.evaluate(playing)
+            page.close()
+        print("PASS blocked autoplay, drag, click, touch and manual pause", flush=True)
+    finally:
+        browser.close()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--channel", default="chrome")
@@ -402,6 +440,7 @@ def main():
         Thread(target=server.serve_forever, daemon=True).start()
         url = f"http://127.0.0.1:{server.server_port}/"
         with sync_playwright() as pw:
+            check_blocked(pw, args.channel, url)
             browser = pw.chromium.launch(
                 channel=args.channel,
                 args=["--mute-audio", "--enable-unsafe-swiftshader", "--autoplay-policy=no-user-gesture-required"],

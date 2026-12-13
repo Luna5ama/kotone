@@ -85,6 +85,7 @@ function displayTime(seconds) {
 }
 
 function sync() {
+  if (audio.playing && waiting) endIntro();
   document.body.classList.toggle("playing", audio.playing);
   icon($("play"), audio.playing ? "Pause" : "Play", audio.playing ? "Pause" : "Play");
   icon($("record"), audio.recording ? "Square" : "Circle", audio.recording ? "Stop recording" : "Record");
@@ -181,27 +182,40 @@ function localize() {
 }
 
 let autoplayPending = true;
+let waiting = false;
+
+function waitForTap() {
+  if (!stage || editing) return toast(tr("Press Play to start audio"));
+  waiting = true;
+  $("startHint").hidden = false;
+}
+
+function endIntro() {
+  waiting = false;
+  $("startHint").hidden = true;
+}
 
 async function autoplay() {
   if (!autoplayPending || !song?.notes.length || !rack.pack) return;
   // A blocked resume can stay pending indefinitely. Leave manual playback available.
-  const hint = setTimeout(() => {
-    if (autoplayPending && audio.context?.state === "suspended") toast(tr("Press Play to start audio"));
-  }, 600);
   try {
-    await audio.unlock();
+    const unlocked = audio.unlock();
+    if (audio.context?.state === "suspended") waitForTap();
+    await unlocked;
     if (autoplayPending && audio.context.state === "running") await toggle();
   } catch (e) {
     if (autoplayPending) {
-      if (e.name === "NotAllowedError") toast(tr("Press Play to start audio"));
-      else error(e);
+      if (e.name === "NotAllowedError") waitForTap();
+      else {
+        endIntro();
+        error(e);
+      }
     }
-  } finally {
-    clearTimeout(hint);
   }
 }
 
 async function toggle() {
+  endIntro();
   autoplayPending = false;
   if (!song || switching) return;
   if (audio.recording) return input.stop();
@@ -303,6 +317,7 @@ function setSong(next, time = 0, editor = false) {
   saveDraft();
   audio.pause();
   if (stage) stage.liveView = false;
+  endIntro();
   song = next;
   audio.score = timeline(song);
   drawOverview(audio.score);
@@ -451,7 +466,7 @@ function frame(ms) {
     readout(time);
     if (audio.recording) $("recStatus").textContent = "● REC  " + clock(time);
     if (editing) roll.frame(time);
-    else stage?.frame(now, audio);
+    else stage?.frame(now, audio, waiting);
   }
   requestAnimationFrame(frame);
 }
@@ -562,7 +577,10 @@ function bind() {
     "pointerdown",
     (e) => {
       autoplayPending = false;
-      if (panel && !e.target.closest("#panel, [data-panel], footer")) show();
+      if (panel && !e.target.closest("#panel, [data-panel], footer")) {
+        if (waiting && e.target === stage?.canvas) e.stopPropagation();
+        show();
+      }
       wake();
     },
     true,
@@ -645,6 +663,9 @@ async function boot() {
     stage,
     get song() {
       return song;
+    },
+    startFromBackground() {
+      if (waiting && !editing && !audio.playing && !audio.recording && input.pointers.size === 1) toggle();
     },
     checkpoint,
     changed,

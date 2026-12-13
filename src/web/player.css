@@ -50,6 +50,11 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 10px; height:
 #title { padding: 0 12px; min-height: 0; display: inline-block; pointer-events: auto; font: 400 clamp(32px, 3.4vw, 62px)/1.25 Georgia, "Times New Roman", serif;
   color: #f9faff; white-space: normal; text-wrap: balance; letter-spacing: -.027em; max-width: 79%; text-shadow: 0 3px 25px #080d22, 0 0 12px #030613; overflow-wrap: anywhere; }
 #title:hover { background: transparent; }
+#startHint { margin: 13px 0 0; font-size: 13px; letter-spacing: .06em; color: #c4d6ff; text-shadow: 0 1px 8px #030613; }
+@media (prefers-reduced-motion: no-preference) {
+  #startHint { animation: revealHint .45s .35s backwards; }
+  @keyframes revealHint { from { opacity: 0; } }
+}
 .chrome { transition: opacity .12s ease-out; }
 .idle .chrome { opacity: 0; pointer-events: none; transition-duration: .45s; }
 .idle #title { pointer-events: none; }

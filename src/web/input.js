@@ -237,12 +237,19 @@ export class Input {
         if (key === undefined) this.release("ptr" + e.pointerId);
         else this.press("ptr" + e.pointerId, key);
       } else if (!this.app.audio.recording) {
+        if (!p.dragging && Math.hypot(e.clientX - p.x, e.clientY - p.y) < 6) return;
+        p.dragging = true;
         free();
         stage.yaw -= (e.clientX - p.x) * 0.006;
         stage.pitch = clamp(stage.pitch + (e.clientY - p.y) * 0.005, 0.08, 1.565);
       }
       p.x = e.clientX;
       p.y = e.clientY;
+    };
+    c.onpointerup = (e) => {
+      const p = this.pointers.get(e.pointerId);
+      if (e.isPrimary && p && !p.piano && !p.dragging && Math.hypot(e.clientX - p.x, e.clientY - p.y) < 6)
+        this.app.startFromBackground();
     };
     c.onlostpointercapture = (e) => {
       this.pointers.delete(e.pointerId);

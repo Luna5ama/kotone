@@ -170,7 +170,7 @@ export class Stage {
     }
   }
 
-  moveCamera(time, live, density, duration) {
+  moveCamera(time, live, density, duration, now) {
     const s = this.settings,
       c = this.camera;
     const mode = live || s.stable || s.reduce ? "classic" : s.camera;
@@ -190,6 +190,10 @@ export class Stage {
       dist =
         56 + 2.9 * Math.sin(time * 0.23) + orbit * 10 + lead * 6 + ending * 7 - (1 - density) * follow * 13;
       x = 0.16 + Math.sin(time * 0.165) * 1.95 + (this.focus || 0) * follow * 0.42;
+      // Drift around the stationary keyboard, then ease into the score's camera path.
+      yaw += this.intro * 0.22 * Math.sin(now * 0.22);
+      pitch += this.intro * 0.06 * Math.cos(now * 0.17);
+      dist += this.intro * 2.6 * Math.cos(now * 0.24);
       forward = orbit * 7 + 1.8 * Math.sin(time * 0.42) + lead * 6;
     } else if (mode === "orbit") {
       yaw = time * 0.12;
@@ -315,7 +319,9 @@ export class Stage {
     this.glow.put(x, y + 0.34, z - 0.6, 12, power * 0.069);
   }
 
-  frame(now, audio) {
+  intro = 0;
+
+  frame(now, audio, waiting = false) {
     const elapsed = now - this.last;
     this.last = now;
     if (audio.playing) {
@@ -400,7 +406,8 @@ export class Stage {
       0.92,
       Math.min(elapsed, 0.1),
     );
-    this.moveCamera(time, audio.recording || this.liveView, this.density, audio.score.duration);
+    this.intro = T.MathUtils.damp(this.intro, waiting ? 1 : 0, 1.8, Math.min(elapsed, 0.1));
+    this.moveCamera(time, audio.recording || this.liveView, this.density, audio.score.duration, now);
     const dustCount = [230, 570, 920, 1420][this.level];
     for (let i = 0; i < dustCount; i++) {
       const z = ((noise(i + 17) * 130 - head) % 130) - 95;

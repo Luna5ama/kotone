@@ -124,6 +124,7 @@ const zh = {
   Previous: "上一首",
   Next: "下一首",
   Play: "播放",
+  "Tap the background to play": "轻触空白处开始演奏",
   "Press Play to start audio": "点击播放按钮开始演奏",
   Pause: "暂停",
   Loop: "循环",
