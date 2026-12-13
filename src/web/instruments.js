@@ -153,7 +153,7 @@ export class Rack {
       value = clamp(value, c.min, c.max);
       this.values[c.id] = value;
       dial.style.setProperty("--angle", fraction(value) * 270 + "deg");
-      input.value = Number(value.toPrecision(4));
+      input.value = Number(value.toPrecision(6));
       dial.setAttribute("aria-valuenow", input.value);
       if (send) this.audio.synth?.control(c.id, value);
     };
