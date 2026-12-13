@@ -180,7 +180,29 @@ function localize() {
   if (panel) show(panel);
 }
 
+let autoplayPending = true;
+
+async function autoplay() {
+  if (!autoplayPending || !song?.notes.length || !rack.pack) return;
+  // A blocked resume can stay pending indefinitely. Leave manual playback available.
+  const hint = setTimeout(() => {
+    if (autoplayPending && audio.context?.state === "suspended") toast(tr("Press Play to start audio"));
+  }, 600);
+  try {
+    await audio.unlock();
+    if (autoplayPending && audio.context.state === "running") await toggle();
+  } catch (e) {
+    if (autoplayPending) {
+      if (e.name === "NotAllowedError") toast(tr("Press Play to start audio"));
+      else error(e);
+    }
+  } finally {
+    clearTimeout(hint);
+  }
+}
+
 async function toggle() {
+  autoplayPending = false;
   if (!song || switching) return;
   if (audio.recording) return input.stop();
   if (audio.playing) audio.pause();
@@ -539,6 +561,7 @@ function bind() {
   document.addEventListener(
     "pointerdown",
     (e) => {
+      autoplayPending = false;
       if (panel && !e.target.closest("#panel, [data-panel], footer")) show();
       wake();
     },
@@ -553,11 +576,13 @@ function bind() {
     if (!e.relatedTarget) $("drop").hidden = true;
   });
   document.addEventListener("drop", async (e) => {
+    autoplayPending = false;
     e.preventDefault();
     $("drop").hidden = true;
     for (const file of e.dataTransfer.files) await open(file);
   });
   document.addEventListener("keydown", (e) => {
+    autoplayPending = false;
     if (e.key === "Escape") return show();
     if (e.target.matches("select,input[type=number],input[type=text],[role=slider]")) return;
     if (e.ctrlKey || e.metaKey) {
@@ -640,6 +665,7 @@ async function boot() {
   try {
     await ready;
   } catch (e) {
+    autoplayPending = false;
     if (!song) setSong(blank(tr("Untitled")), 0, true);
     if (!rack.pack) await rack.prepare(1).catch(error);
     toast(e.message || String(e), 8000);
@@ -650,6 +676,7 @@ async function boot() {
   }
   localize();
   requestAnimationFrame(frame);
+  void autoplay();
 }
 
 boot().catch(error);

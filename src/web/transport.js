@@ -41,7 +41,7 @@ export class Transport {
     return this.position(this.context?.outputLatency || this.context?.baseLatency || 0);
   }
 
-  // The first click (including clicking a key) unlocks the actual playback context.
+  // Reuse the startup context when the browser requires a user gesture to resume.
   async unlock() {
     if (!this.context) {
       const context = (this.context = new AudioContext({ latencyHint: "interactive" }));

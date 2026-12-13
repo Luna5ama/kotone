@@ -161,6 +161,9 @@ def exercise(page, url):
         const roll = document.querySelector('#overview');
         return roll.getContext('2d').getImageData(0,0,roll.width,roll.height).data.some(n => n);
     }""")
+    page.wait_for_function("document.body.classList.contains('playing') && window.signal && signal()>1e-5")
+    page.click("#play")
+    page.wait_for_function("!document.body.classList.contains('playing') && signal()===0")
     page.screenshot(path=OUT / "player.png")
     page.mouse.move(640, 555)
     page.mouse.down()
@@ -401,7 +404,7 @@ def main():
         with sync_playwright() as pw:
             browser = pw.chromium.launch(
                 channel=args.channel,
-                args=["--mute-audio", "--enable-unsafe-swiftshader"],
+                args=["--mute-audio", "--enable-unsafe-swiftshader", "--autoplay-policy=no-user-gesture-required"],
             )
             print(browser.version, url, flush=True)
             page = browser.new_page(
