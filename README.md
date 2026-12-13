@@ -1,0 +1,37 @@
+# Kotone
+
+Kotone 让同一件合成乐器在 Windows VST3 和浏览器里演奏。一个 `.kotone` 文件包含算法、控件和预设。每种合成结构都带有 WebAssembly，也能附带不同平台的 LLVM Bitcode。
+
+- **在 DAW 中演奏**　[Windows x64 插件](docs/preview.md) 优先使用本机 Bitcode。没有匹配模块或 LLVM 不可用时，插件用内置的 Wasmtime 演奏。详见[后端选择与旧工程兼容](docs/runtime.md)。
+- **接入网页**　[浏览器引擎](docs/web.md) 用 JavaScript 和 AudioWorklet 在本机运行 Wasm。可以读取本地文件，也可以从静态站点加载。当前只提供合成接口，不含播放器 UI。
+- **设计乐器**　[工具链与 ABI](docs/build.md) 说明如何编译 C++ 或 Rust、打包多个目标、导出预设和验证音频。[设计说明](docs/design.md) 记录自动化、文件跟随和工程快照的约定。
+
+只打开可信乐器。本机代码在 DAW 进程中执行，Wasm 也没有计算时间上限。
+
+## 从源码生成乐器
+
+准备 Python 3.12+、Node.js、带 wasm-ld 的 Clang 22 和 Rust，详见[依赖与构建](docs/build.md)。从仓库根目录执行以下命令。
+
+```sh
+rustup target add wasm32-unknown-unknown
+python tools/pack.py
+python -m pip install numpy
+python tools/fit_piano.py
+```
+
+输出位于 `build/dist/`。仅为网页打包时可在两条 Python 构建命令后加 `--wasm-only`。
+
+| 乐器 | 源码 | 内容 |
+| --- | --- | --- |
+| Glass | [synth/glass.cpp](instruments/synth/glass.cpp) | 三个 FM 预设，共用两种算子结构 |
+| Wood & Wire | [pluck/reed.rs](instruments/pluck/reed.rs) | Rust 拨弦模型，十二条波导耦合到共鸣板 |
+| Piano | [piano/piano.cpp](instruments/piano/piano.cpp) | 由解析参数生成的示范钢琴，可选用录音重新拟合 |
+| F308 Model | [piano/f308.cpp](instruments/piano/f308.cpp) | 独立的 96 声部物理模型，使用[本地校准数据单独构建](docs/f308.md) |
+
+仓库只收录乐器源码和构建工具。商业采样、私人录音、F308 校准产物及本机插件不随源码分发。
+
+## 项目目录
+
+`instruments/` 按类别存放乐器，`src/` 包含插件与浏览器引擎，`tools/` 用于编译和校准，`tests/` 包含打包、浏览器与宿主验证。`docs/` 提供接入和构建说明，`.vela/` 保存项目配置。
+
+[GNU GPL v3](LICENSE)

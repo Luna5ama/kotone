@@ -1,0 +1,92 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>Kotone browser test</title>
+<pre id="result">Running</pre>
+<script type="module">
+import { loadInstrument } from "/src/web/kotone.js";
+
+function check(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+async function test() {
+  const pack = await (await fetch("/instrument.kotone")).json();
+  const rate = 48000;
+  const start = 1001;
+  const offline = () => new OfflineAudioContext(2, rate, rate);
+  const glass = pack.instrumentId === "org.example.kotone.glass";
+  const preset = pack.presets.find(p => p.id === pack.defaultPreset);
+  const entry = pack.modules[preset.structure];
+  const wasm = entry.wasm;
+  delete entry.wasm;
+  await loadInstrument(offline(), pack).then(
+    () => { throw new Error("Accepted a package without Wasm"); },
+    error => check(error.message.includes("Missing Wasm"), error.message)
+  );
+  entry.wasm = wasm;
+  // This should never be decoded, validated or executed by the browser.
+  entry.bitcode = { "x86_64-pc-windows-msvc": "invalid" };
+
+  async function play(id, adjust = false) {
+    const context = offline();
+    const synth = await loadInstrument(context, pack, id);
+    synth.node.connect(context.destination);
+    synth.note(69, 0, 0.2);
+    synth.note(69, 0.8, start / rate);
+    if (adjust) synth.control("index", 5, 0.05);
+    await synth.flush();
+    const audio = await context.startRendering();
+    synth.dispose();
+    for (let c = 0; c < 2; c++) {
+      const samples = audio.getChannelData(c);
+      check(samples.every(Number.isFinite), "Invalid samples");
+      check(samples.subarray(0, start).every(x => x === 0), "Early note");
+      check(samples.subarray(start, 9600).some(x => Math.abs(x) > 1e-5), "Silent channel");
+      if (glass) {
+        check(samples.findIndex(x => x !== 0) === start + 1, "Wrong note offset");
+        check(samples.subarray(36000).every(x => x === 0), "Note did not release");
+      }
+    }
+    return audio.getChannelData(0);
+  }
+
+  const clear = await play();
+  if (glass) {
+    const adjusted = await play(undefined, true);
+    check(clear.subarray(0, 2400).every((x, i) => x === adjusted[i]), "Early control");
+    check(clear.some((x, i) => Math.abs(x - adjusted[i]) > 0.01), "Unchanged control");
+    const chime = await play("chime");
+    check(clear.some((x, i) => Math.abs(x - chime[i]) > 0.01), "Unchanged preset");
+  }
+  if (location.search === "?live") {
+    const context = new AudioContext();
+    await context.resume();
+    const synth = await loadInstrument(context, pack);
+    const analyser = context.createAnalyser();
+    const mute = context.createGain();
+    mute.gain.value = 0;
+    synth.node.connect(analyser).connect(mute).connect(context.destination);
+    synth.note(69, 0.8);
+    const samples = new Float32Array(analyser.fftSize);
+    const deadline = performance.now() + 3000;
+    while (performance.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+      analyser.getFloatTimeDomainData(samples);
+      if (samples.some(x => Math.abs(x) > 1e-5)) break;
+    }
+    synth.dispose();
+    await context.close();
+    check(samples.some(x => Math.abs(x) > 1e-5), "Silent live AudioContext");
+  }
+  return pack.name + " peak " + clear.reduce((peak, x) => Math.max(peak, Math.abs(x)), 0);
+}
+
+const result = document.querySelector("#result");
+try {
+  result.textContent = "PASS " + await test();
+} catch (error) {
+  result.textContent = "FAIL " + error.stack;
+}
+document.title = result.textContent.split(" ")[0];
+</script>

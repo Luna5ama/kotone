@@ -1,0 +1,395 @@
+"""Build the standalone F308 modal instrument, leaving build/dist untouched."""
+
+import argparse
+import math
+from pathlib import Path
+
+import numpy as np
+from f308_board import BOARD
+from pack import cpp_module, pack, root
+
+from instruments import control
+
+
+def bank():
+    controls = [
+        control(
+            "felt",
+            "Hammer hardness",
+            "毛毡硬度。改变击弦时的接触时间与分音能量。",
+            0.4,
+            1.8,
+            1,
+        ),
+        control(
+            "stretch",
+            "String stiffness",
+            "弦的刚度。越高，泛音偏离整数倍频率越多。",
+            0.25,
+            1.75,
+            1,
+        ),
+        control("decay", "Sustain", "琴弦自由衰减时长的倍率。", 0.4, 2, 1),
+        control("unison", "Unison", "同音弦之间的频率差和拍频。", 0, 2, 1),
+        control("board", "Soundboard", "共鸣板传递和声场的反射量。", 0, 1, 0.35),
+        control(
+            "pedal",
+            "Damper pedal",
+            "抬起制音器。可连续控制，与 MIDI CC64 取较大值。",
+            0,
+            1,
+            0,
+        ),
+        control("width", "Width", "调节左右辐射宽度。零为单声道。", 0, 1.5, 0.9),
+        control(
+            "release", "Damper time", "制音器落回弦上之后的收音时长。", 0.32, 1.8, 1
+        ),
+        control("touch", "Touch curve", "调节键盘响应。调大时弱奏更轻。", 0.6, 1.65, 1),
+        control("trim", "Output", "输出电平，留意强奏和多声部叠加。", -18, 6, 0, "dB"),
+        control(
+            "action", "Hammer & case", "琴槌接触、机械击声和琴箱短促共振。", 0, 2, 1
+        ),
+        control(
+            "catch",
+            "Pedal catch",
+            "松键后可用延音踏板接住余振的时间。",
+            0,
+            120,
+            6,
+            "ms",
+        ),
+        control(
+            "travel",
+            "Hammer travel",
+            "击弦前的机械行程。向左调可缩短响应时间。",
+            0,
+            1.25,
+            1,
+        ),
+        control(
+            "resonance",
+            "Sympathetic strings",
+            "按住的键或踩下踏板时，其他弦经琴桥引起的共鸣。",
+            0,
+            1,
+            0.045,
+        ),
+        control(
+            "soft",
+            "Una corda",
+            "左踏板。改变击弦位置、接触硬度与同音弦平衡。与 MIDI CC1 取较大值。",
+            0,
+            1,
+            0,
+        ),
+        control(
+            "half",
+            "Half-pedal range",
+            "CC64 连续半踏区的宽度。设为零时从 64 开始延音。",
+            0,
+            1,
+            0,
+        ),
+    ]
+    presets = [
+        ("Concert", [1, 1, 1, 1, 0.35, 0, 0.9, 1, 1, 0, 1, 6, 1, 0.045, 0, 0]),
+        (
+            "Felt",
+            [
+                0.56,
+                1,
+                0.86,
+                0.82,
+                0.26,
+                0,
+                0.72,
+                0.86,
+                1.13,
+                2,
+                1.08,
+                24,
+                0.9,
+                0.14,
+                0.18,
+                0.65,
+            ],
+        ),
+        (
+            "Open lid",
+            [
+                1.38,
+                1,
+                1.16,
+                1.08,
+                0.51,
+                0,
+                1.04,
+                1.14,
+                0.95,
+                -2,
+                0.96,
+                42,
+                1,
+                0.235,
+                0,
+                0.45,
+            ],
+        ),
+        (
+            "Stage",
+            [
+                1.15,
+                1,
+                0.92,
+                0.88,
+                0.19,
+                0,
+                0.68,
+                0.78,
+                0.94,
+                -1.5,
+                0.65,
+                20,
+                0.12,
+                0.06,
+                0,
+                0,
+            ],
+        ),
+    ]
+    return controls, presets
+
+
+def floats(x):
+    return ",".join(f"{v:.8e}f" for v in x)
+
+
+def even_touch(levels):
+    """Find a smooth minimum-change hammer trim from the VST3 sweep.
+
+    Unison contributions can cancel between two perfectly ordered strikes.
+    Put bounds on the actual increments in dB and penalise curvature of
+    the corrections. Store one scalar log gain per MIDI velocity, with
+    linear interpolation for fractional velocities.
+    """
+    from scipy.optimize import LinearConstraint, minimize
+
+    if levels.shape != (127,) or not np.all(np.isfinite(levels)):
+        raise ValueError("Expected 127 measured strike levels per key")
+    steps = np.diff(levels.astype(float))
+    n = len(levels)
+    v = np.arange(1, n)
+    lower = np.where(v < 4, 0.026, 0.055) - steps
+    upper = np.interp(v, [4, 15, 32, 54, 127], [2.1, 2.1, 1.4, 1.0, 0.92]) - steps
+    if lower.max() <= 0 and upper.min() >= 0:
+        return np.zeros(n)
+    change = np.diff(np.eye(n), axis=0)
+    bend = np.diff(change, axis=0)
+    penalty = np.eye(n) + 0.58 * (bend.T @ bend)
+    constraints = LinearConstraint(change, lower, upper)
+    solution = minimize(
+        lambda g: (g @ penalty @ g, 2 * (penalty @ g)),
+        np.zeros(n),
+        jac=True,
+        constraints=constraints,
+        method="SLSQP",
+    )
+    if not solution.success:
+        raise ValueError(solution.message)
+    return solution.x * (np.log(10) / 20)
+
+
+def header(path, folder, scan=None):
+    meta = []
+    drives = []
+    adjustments = []
+    pitches = []
+    phases = []
+    dampers = []
+    losses = []
+    offset = 0
+    velocities = None
+    with path.open("w", encoding="ascii") as stream:
+        for key in range(21, 109):
+            with np.load(folder / f"key-{key}.npz") as a:
+                modes = a["modes"]
+                b = float(a["stiffness"])
+                action = a["board"]
+                pitches.append(a["pitch"])
+                phases.append(a["phase"])
+                dampers.append(a.get("damping", np.tile([3.5, 5.18, 5.65], (3, 1))))
+                losses.append(float(a.get("late_loss", 0.0)))
+                adjustments.append(a.get("adjust", np.zeros((len(a["vel"]), 7))))
+                f0 = float(a["base"])
+                if velocities is None:
+                    velocities = a["vel"]
+                    print(
+                        "static constexpr float layers[] = {"
+                        + floats(velocities)
+                        + "};",
+                        file=stream,
+                    )
+                    print(
+                        "constexpr int Levels = sizeof layers / sizeof *layers;",
+                        file=stream,
+                    )
+                    print(
+                        "struct Mode { float hz, split, stiff, loss, l, ql, r, qr, drive[Levels]; int order; };",
+                        file=stream,
+                    )
+                    print("static constexpr Mode poles[] = {", file=stream)
+                if not np.array_equal(velocities, a["vel"]):
+                    raise ValueError("All keys must have the same velocity knots")
+            if not np.isfinite(modes).all() or len(modes) == 0 or len(modes) > 216:
+                raise ValueError(f"Bad modes for {key}")
+            center = BOARD[:, 0]
+            weight = np.where(
+                center < 0.84 * f0,
+                1.0,
+                np.interp(f0, [80, 300, 650, 2300], [0.18, 0.35, 0.46, 0.72]),
+            )
+            weight *= np.where(abs(center - f0) < 0.17 * f0, 0.55, 1)
+            drives.append(action * weight[None, :, None])
+            meta.append(f"{{{offset},{len(modes)},{f0:.9e}f,{b:.9e}f}}")
+            offset += len(modes)
+            for row in modes[np.argsort(modes[:, 2])]:
+                n, hz, loss, l, ql, r, qr = row[:7]
+                # The centre frequency follows the stiff-string law. Only
+                # nearby unisons should move with the player's Unison knob.
+                center = f0 * n * math.sqrt((1 + b * n * n) / (1 + b))
+                delta = hz - center
+                split = delta / (1 + (delta / (0.48 + 0.0016 * hz)) ** 4)
+                stiff = b * (n * n - 1) / (1 + b * n * n) / (1 + b)
+                print(
+                    "{"
+                    + floats([hz, split, stiff, loss, l, -ql, r, -qr])
+                    + ",{"
+                    + floats(row[7:])
+                    + "},"
+                    + str(int(n))
+                    + "},",
+                    file=stream,
+                )
+        print("};", file=stream)
+        print("struct Key { int first, count; float f0, b; };", file=stream)
+        print("static constexpr Key keys[] = {" + ",\n".join(meta) + "};", file=stream)
+        print(f"constexpr int Bands = {len(BOARD)};", file=stream)
+        print("constexpr float boardHz[] = {" + floats(BOARD[:, 0]) + "};", file=stream)
+        print("constexpr float boardQ[] = {" + floats(BOARD[:, 1]) + "};", file=stream)
+        print("struct Strike { float slow[Bands], fast[Bands]; };", file=stream)
+        print("static constexpr Strike actions[88][Levels] = {", file=stream)
+        for key in drives:
+            print(
+                "{"
+                + ",".join(
+                    "{{" + floats(slow) + "},{" + floats(fast) + "}}"
+                    for slow, fast in key.transpose(0, 2, 1)
+                )
+                + "},",
+                file=stream,
+            )
+        print("};", file=stream)
+        print("static constexpr float calibration[88][Levels][7] = {", file=stream)
+        for rows in adjustments:
+            print(
+                "{" + ",".join("{" + floats(v) + "}" for v in rows) + "},", file=stream
+            )
+        print("};", file=stream)
+        print("static constexpr float felt[88][3][3] = {", file=stream)
+        for damping in dampers:
+            print(
+                "{" + ",".join("{" + floats(row) + "}" for row in damping) + "},",
+                file=stream,
+            )
+        print("};", file=stream)
+        print(
+            "static constexpr float tailLoss[88] = {" + floats(losses) + "};",
+            file=stream,
+        )
+        trims = np.zeros((88, 127))
+        if scan is not None:
+            with np.load(scan) as data:
+                levels = data["levels"]
+            if levels.shape != (88, 127):
+                raise ValueError("Invalid velocity sweep")
+            trims = np.array([even_touch(row) for row in levels])
+            print("Maximum touch correction (dB)", np.max(abs(trims)) * 20 / np.log(10))
+        print("static constexpr float touchTrim[88][127] = {", file=stream)
+        for row in trims:
+            print("{" + floats(row) + "},", file=stream)
+        print("};", file=stream)
+        print(f"constexpr int PhaseOrders = {len(phases[0])};", file=stream)
+        print("static constexpr float tension[88][Levels] = {", file=stream)
+        for row in pitches:
+            print("{" + floats(row) + "},", file=stream)
+        print("};", file=stream)
+        print(
+            "static constexpr float angleOffset[88][PhaseOrders][Levels] = {",
+            file=stream,
+        )
+        for rows in phases:
+            print(
+                "{" + ",".join("{" + floats(v) + "}" for v in rows) + "},", file=stream
+            )
+        print("};", file=stream)
+    print(offset, "poles", len(velocities), "velocity knots")
+
+
+def build(folder, output, scan=None, wasm_only=False):
+    output.mkdir(parents=True, exist_ok=True)
+    header(output / "F308Modes.h", folder, scan)
+    return package(output, wasm_only)
+
+
+def package(output, wasm_only=False):
+    module = cpp_module(
+        root / "instruments/piano/f308.cpp",
+        output,
+        "f308",
+        ["-I" + str(output)],
+        native=False if wasm_only else None,
+    )
+    controls, presets = bank()
+    manifest = {
+        "formatVersion": 2,
+        "instrumentId": "dev.luna5ama.piano",
+        "name": "F308 Model",
+        "controls": controls,
+        "defaultPreset": "0",
+        "presets": [
+            {
+                "id": str(i),
+                "name": name,
+                "structure": "f308",
+                "values": dict(zip((c["id"] for c in controls), values, strict=True)),
+            }
+            for i, (name, values) in enumerate(presets)
+        ],
+        "structures": [{"id": "f308"}],
+        "dsp": {
+            "abiVersion": 1,
+            "stateVersion": 2,
+            "portableEntry": True,
+        },
+    }
+    target = output / "F308 Model.kotone"
+    pack(manifest, {"f308": module}, target)
+    print(target, target.stat().st_size)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fit", type=Path, default=root / "build/f308")
+    parser.add_argument("--out", type=Path, default=root / "build/f308-instrument")
+    parser.add_argument(
+        "--scan", type=Path, help="Velocities measured by tests/f308_scan.py"
+    )
+    parser.add_argument(
+        "--reuse-header", action="store_true", help="Use existing F308Modes.h in --out"
+    )
+    parser.add_argument("--wasm-only", action="store_true")
+    args = parser.parse_args()
+    if args.reuse_header:
+        package(args.out, args.wasm_only)
+    else:
+        build(args.fit, args.out, args.scan, args.wasm_only)

@@ -1,0 +1,20 @@
+# Local build products and editors
+/build/
+/out/
+/.cache/
+.vs/
+.idea/
+.vscode/
+*.user
+*.iml
+*.iws
+*.ipr
+.DS_Store
+
+# Local DAW sessions and legacy development files
+*.flp
+/.gradle/
+/run/
+
+__pycache__/
+*.pyc

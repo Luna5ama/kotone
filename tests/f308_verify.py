@@ -1,0 +1,282 @@
+"""Exercise the packaged instrument without any reference library or DAW.
+
+For sample-offset CC tests, pass --native pointing to the host built by
+f308_bench.py. All tests use the real VST3 component.
+"""
+
+import argparse
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import f308_music as music
+import numpy as np
+from f308 import SR, VST, db, make, render, rms, single
+from f308_bench import prepare, run
+from mido import Message
+from pedalboard import load_plugin
+
+
+def require(ok, message):
+    if not ok:
+        raise AssertionError(message)
+
+
+def segment(x, t0, t1, sr=SR):
+    return x[:, round(t0 * sr) : round(t1 * sr)]
+
+
+def loudness(x):
+    return float(db(rms(x)))
+
+
+def onset(x, sr):
+    return float(1000 * np.argmax(np.max(abs(x), axis=0) > 0.035 * np.max(abs(x))) / sr)
+
+
+def keyboard(p):
+    levels = []
+    for k in range(21, 109):
+        values = []
+        for v in (4, 64, 127):
+            x = render(p, single(k, v, duration=0.195))
+            values.append(loudness(segment(x, 0.02, 0.18)))
+        require(values[0] < values[1] < values[2], f"Non-responsive key {k}: {values}")
+        levels.append(values)
+    spans = np.ptp(levels, axis=1)
+    return {
+        "keys": len(levels),
+        "min_range_db": float(spans.min()),
+        "median_range_db": float(np.median(spans)),
+    }
+
+
+def check_presets(path, vst, pack):
+    shots = {}
+    output = {}
+    for idx, preset in enumerate(pack["presets"]):
+        name = preset["name"]
+        p = make(path, idx, vst=vst)
+        test = single(60, 98, 0.75)
+        original = render(p, test)
+        restored = load_plugin(str(vst.resolve()))
+        restored.preset_data = p.preset_data
+        copy = render(restored, test)
+        require(np.array_equal(original, copy), f"Preset {name} did not round-trip")
+        require(
+            all(not np.array_equal(original, x) for x in shots.values()),
+            "Duplicate preset",
+        )
+        shots[name] = original
+        output[name] = {"onset_ms": onset(original, SR), "level_db": loudness(original)}
+    require(
+        output["Stage"]["onset_ms"] + 2 < output["Concert"]["onset_ms"], "Stage travel"
+    )
+    return output
+
+
+def sympathetic(make_with):
+    dry = make_with(resonance=0)
+    wet = make_with(resonance=1)
+    result = {}
+    for struck, held in [
+        (48, None),
+        (48, 60),
+        (48, 61),
+        (60, 48),
+        (60, 49),
+        (67, 48),
+        (67, 49),
+    ]:
+        events = []
+        if held:
+            music.note(events, 0.08, held, 1, 2.65)
+        music.note(events, 0.40, struck, 107, 0.19)
+        a, b = [render(p, (music.sort(events), 3.2)) for p in (dry, wet)]
+        if not held:
+            require(
+                np.max(abs(b - a)) < 1.0e-6, "A key excited its own secondary resonance"
+            )
+            continue
+        delta = segment(b - a, 1.0, 2.2)
+        spec = (
+            abs(np.fft.rfft(delta * np.hanning(delta.shape[1]), n=4 * SR)) ** 2
+        ).sum(0)
+        result[f"{struck}-{held}"] = {
+            "level_db": loudness(delta),
+            "peak_hz": float(spec.argmax() / 4),
+        }
+    for struck, held, frequency in [(48, 60, 262), (60, 48, 262), (67, 48, 393)]:
+        matching = result[f"{struck}-{held}"]
+        adjacent = result[f"{struck}-{held + 1}"]
+        require(abs(matching["peak_hz"] - frequency) < 2, "Incorrect resonant pitch")
+        require(
+            matching["level_db"] > adjacent["level_db"] + 8, "No selective resonance"
+        )
+    return result
+
+
+def controls(make_with, p, pack):
+    events = []
+    music.note(events, 0.06, 60, 102, 0.46)
+    note = events, 1.96
+    normal = render(p, note)
+    centered = render(make_with(width=0), note)
+    require(np.array_equal(centered[0], centered[1]), "Width 0 should output mono")
+    soft = render(make_with(soft=1), note)
+    cc = Message("control_change", control=1, value=127, time=0)
+    wheel = render(p, ([cc, *events], note[1]))
+    require(np.max(abs(wheel - soft)) < 1.0e-6, "CC1 should operate the shift pedal")
+    require(
+        loudness(soft) < loudness(normal) - 1, "Shift pedal did not soften the strike"
+    )
+    levels = []
+    for pedal in (0, 0.5, 1):
+        x = render(make_with(pedal=pedal), note)
+        levels.append(loudness(segment(x, 1.16, 1.44)))
+    require(
+        levels[0] + 3 < levels[1] < levels[2] - 3,
+        "Half pedal should partially damp the tail",
+    )
+    for extreme in ("min", "max"):
+        knobs = {c["id"]: c[extreme] for c in pack["controls"]}
+        q = make_with(**knobs)
+        # Use a full keyboard burst to exercise the output safety margin.
+        for sr in (44100, 96000):
+            x = render(q, music.burst(), sr=sr, block=128)
+            require(np.max(abs(x)) <= 1.000001, "Output ceiling")
+    # Same-key attacks may overlap, but all share one damper.
+    overlap = []
+    for i in range(16):
+        music.note(overlap, 0.14 + i * 0.115, 49, 73 + (i % 4) * 10, 0.172)
+    x = render(p, (music.sort(overlap), 8.0))
+    residual = loudness(x[:, -SR:])
+    require(residual < -105, "A released unison was left ringing")
+    return {
+        "pedal_levels_db": levels,
+        "soft_change_db": loudness(soft) - loudness(normal),
+        "last_second_db": residual,
+    }
+
+
+def grid_score(sr):
+    # In Pedalboard's JUCE wrapper a mapped CC point may be moved to its
+    # block start and its value rounded down. Use endpoints on the grid for
+    # this cross-host check. Exercise arbitrary CCs separately in VST3.
+    original, time = music.study()
+    events = []
+    for e in original:
+        frame = round(e.time * sr)
+        if e.type == "control_change":
+            frame = round(frame / 512) * 512
+            e = e.copy(value=127 if e.value else 0)
+        events.append(e.copy(time=(frame + 0.25) / sr))
+    return music.sort(events), (round(time * sr / 256) * 256 + 0.25) / sr
+
+
+def native_tests(host, vst, root, p):
+    state = root / "verified.state"
+    prepare(state, p)
+
+    def play(score, sr=SR, block=64):
+        return run(host, vst, state, root / "probe.f32", score, sr, block, 1)[1]
+
+    report = {}
+    for sr in (44100, 48000, 96000):
+        seq = grid_score(sr)
+        a = render(p, seq, sr=sr, block=256)
+        b = play(seq, sr, 256)
+        require(abs(a.shape[1] - b.shape[1]) <= 1, "Duration changed")
+        n = min(a.shape[1], b.shape[1])
+        cross = float(np.max(abs(a[:, :n] - b[:, :n])))
+        require(cross < 1.0e-5, f"Cross-host note time mismatch at {sr} Hz")
+        x = play(music.controllers(), sr, 64)
+        error = max(
+            float(np.max(abs(x - play(music.controllers(), sr, j)))) for j in (127, 256)
+        )
+        require(error < 1.0e-6, f"Buffer-dependent output at {sr} Hz")
+        report[str(sr)] = {"cross_host_peak_error": cross, "block_peak_error": error}
+
+    def released(cc, delay):
+        events = []
+        music.note(events, 0.1, 48, 93, 0.3)
+        music.pedal(events, 0.4 + delay, cc)
+        music.pedal(events, 1.45, 0)
+        return loudness(segment(play((music.sort(events), 2.1)), 1.0, 1.3))
+
+    off = released(63, -0.2)
+    on = released(64, -0.2)
+    early = released(127, 0.003)
+    late = released(127, 0.024)
+    require(on > off + 12, "CC64 boundary did not lift the dampers")
+    require(early > late + 12, "Pedal catch window")
+    # Exercise real host parameter queues on a held note, including the
+    # transition itself. Width and trim should ramp, then reach their target.
+    note = []
+    music.note(note, 0.04, 57, 105, 1.18)
+    ref = play((note, 1.48))
+    start = 12288
+    second = 24576
+    commands = [
+        SimpleNamespace(type="automation", time=start / SR, slot=6, value=0),
+        SimpleNamespace(type="automation", time=second / SR, slot=9, value=0),
+    ]
+    changed = play((music.sort(note + commands), 1.48))
+    side = changed[0] - changed[1]
+    reference_side = ref[0] - ref[1]
+    edge = float(np.max(abs(changed[:, start] - ref[:, start])))
+    shift = loudness(side[start + 4800 : second]) - loudness(
+        reference_side[start + 4800 : second]
+    )
+    change = loudness(changed[:, second + 6000 : second + 15000]) - loudness(
+        ref.mean(0)[second + 6000 : second + 15000]
+    )
+    require(
+        np.array_equal(changed[:, :start], ref[:, :start]), "Premature parameter change"
+    )
+    require(edge < 0.001 and shift < -70, "Width automation did not settle smoothly")
+    require(-18.1 < change < -17.8, "Output automation did not reach -18 dB")
+    report["automation"] = {
+        "first_sample_delta": edge,
+        "side_change_db": shift,
+        "trim_change_db": change,
+    }
+    report["boundary_db"] = [off, on]
+    report["catch_db"] = [early, late]
+    return report
+
+
+def main(args):
+    args.out.mkdir(exist_ok=True, parents=True)
+    pack = json.loads(args.instrument.read_text(encoding="utf8"))
+
+    def with_knobs(**settings):
+        return make(args.instrument, overrides=settings, vst=args.vst)
+
+    p = with_knobs()
+    results = {}
+
+    def record(name, info):
+        print(name, json.dumps(info), flush=True)
+        results[name] = info
+
+    record("presets", check_presets(args.instrument, args.vst, pack))
+    record("sympathetic", sympathetic(with_knobs))
+    record("controls", controls(with_knobs, p, pack))
+    if args.native:
+        record("native", native_tests(args.native, args.vst, args.out, p))
+    if not args.quick:
+        record("keyboard", keyboard(p))
+    (args.out / "verification.json").write_text(json.dumps(results, indent=2))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("instrument", type=Path)
+    parser.add_argument("--vst", type=Path, default=VST)
+    parser.add_argument("--native", type=Path)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument(
+        "--quick", action="store_true", help="Skip the per-key dynamics scan."
+    )
+    main(parser.parse_args())

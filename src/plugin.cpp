@@ -1,0 +1,406 @@
+// CLAP instrument bridge. Exposes editable global controls through the host
+// parameter editor.
+#include <atomic>
+#include <clap/clap.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <new>
+
+#include <windows.h>
+
+#include <commctrl.h>
+#include <commdlg.h>
+#include <shellapi.h>
+#pragma comment(lib, "shell32.lib")
+
+#include <windowsx.h>
+#pragma comment(lib, "comctl32.lib")
+#pragma comment(lib, "user32.lib")
+#pragma comment(lib, "gdi32.lib")
+#pragma comment(lib, "comdlg32.lib")
+
+#include "Runtime.h"
+namespace {
+
+using Plugin = const clap_plugin_t *;
+constexpr const char *Features[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT,
+                                    CLAP_PLUGIN_FEATURE_SYNTHESIZER,
+                                    CLAP_PLUGIN_FEATURE_STEREO, nullptr};
+const clap_plugin_descriptor_t Descriptor = {CLAP_VERSION,
+                                             "dev.luna5ama.kotone.1",
+                                             "Kotone",
+                                             "Kotone",
+                                             "",
+                                             "",
+                                             "",
+                                             "0.1.0",
+                                             "Programmable instrument host",
+                                             Features};
+constexpr clap_id Base = 2100;
+struct Instrument {
+  clap_plugin_t plugin{};
+  const clap_host_t *host;
+  HWND pane = nullptr;
+  int drag = -1, page = 0;
+  float rate = 48000;
+  fs::path source;
+  fs::file_time_type stamp{};
+  std::string status = "Built-in";
+  std::atomic<Runtime *> active{};
+  std::atomic<unsigned> readers{0};
+  std::unique_ptr<Runtime> current;
+  std::vector<std::unique_ptr<Runtime>> retired;
+  std::atomic<bool> dirty[Num]{};
+  struct Read {
+    Instrument &s;
+    Runtime *data;
+    Read(Instrument &o) : s(o) {
+      s.readers++;
+      data = s.active.load();
+    }
+    ~Read() { s.readers--; }
+  };
+  explicit Instrument(const clap_host_t *h) : host(h) {
+    current = std::make_unique<Runtime>();
+    current->prepare(Json::parse(initial), 0, {});
+    active = current.get();
+  }
+  void install(std::unique_ptr<Runtime> next) {
+    retired.push_back(std::move(current));
+    current = std::move(next);
+    active.store(current.get());
+    if (!readers.load())
+      retired.clear();
+    drag = -1;
+    page = 0;
+    auto ext =
+        (const clap_host_params_t *)host->get_extension(host, CLAP_EXT_PARAMS);
+    if (ext)
+      ext->rescan(host, CLAP_PARAM_RESCAN_VALUES | CLAP_PARAM_RESCAN_INFO);
+  }
+  void rebind(int index, int target) {
+    require(target >= 0 && target < Num);
+    auto &old = *current;
+    auto &src = old.controls.at(index);
+    if (src.slot == target)
+      return;
+    auto slots = old.bindings;
+    if (src.slot < Num)
+      std::swap(slots[src.slot], slots[target]);
+    else
+      slots[target] = src.identity;
+    auto next = std::make_unique<Runtime>();
+    next->prepare(old.pack, old.preset, slots, &old);
+    for (size_t i = 0; i < old.controls.size(); ++i)
+      next->values[next->controls[i].slot] =
+          old.values[old.controls[i].slot].load();
+    install(std::move(next));
+  }
+  void change(Json pack, int index, bool follow = false) {
+    auto r = std::make_unique<Runtime>();
+    r->prepare(std::move(pack), index, current->bindings, current.get(),
+               follow);
+    install(std::move(r));
+  }
+  void open(const fs::path &path, bool follow = false) {
+    auto time = fs::last_write_time(path);
+    Json data = Json::parse(std::ifstream(path, std::ios::binary));
+    auto id = data.at("defaultPreset");
+    if (follow) {
+      require(data.at("instrumentId") == current->pack.at("instrumentId"));
+      id = current->pack["presets"][current->preset]["id"];
+    }
+    int i = 0;
+    for (auto &p : data.at("presets")) {
+      if (p.at("id") == id)
+        break;
+      ++i;
+    }
+    change(std::move(data), i, follow);
+    source = path;
+    stamp = time;
+    status = "Following file";
+  }
+  void notify(Runtime &rt, const clap_output_events_t *out) {
+    if (!out)
+      return;
+    for (unsigned i = 0; i < Num; i++)
+      if (dirty[i].exchange(false)) {
+        clap_event_param_gesture_t g{};
+        g.header = {sizeof(g), 0, CLAP_CORE_EVENT_SPACE_ID,
+                    CLAP_EVENT_PARAM_GESTURE_BEGIN, 0};
+        g.param_id = Base + i;
+        out->try_push(out, &g.header);
+        clap_event_param_value_t v{};
+        v.header = {sizeof(v), 0, CLAP_CORE_EVENT_SPACE_ID,
+                    CLAP_EVENT_PARAM_VALUE, 0};
+        v.param_id = Base + i;
+        v.value = rt.values[i];
+        v.note_id = v.port_index = v.channel = v.key = -1;
+        out->try_push(out, &v.header);
+        g.header.type = CLAP_EVENT_PARAM_GESTURE_END;
+        out->try_push(out, &g.header);
+      }
+  }
+  void event(Runtime &rt, const clap_event_header_t *h, float *l = nullptr,
+             float *r = nullptr) {
+    if (!h || h->space_id != CLAP_CORE_EVENT_SPACE_ID)
+      return;
+    if (l && h->type == CLAP_EVENT_TRANSPORT) {
+      auto tr = (const clap_event_transport_t *)h;
+      if (tr->flags & CLAP_TRANSPORT_HAS_TEMPO)
+        rt.play(l, r, 0, rate, -4, float(tr->tempo));
+    }
+    if (h->type == CLAP_EVENT_PARAM_VALUE) {
+      auto &v = *(const clap_event_param_value_t *)h;
+      if (v.param_id - Base < Num && std::isfinite(v.value))
+        rt.values[v.param_id - Base] = std::clamp(v.value, 0., 1.);
+    } else if (l) {
+      if (h->type <= CLAP_EVENT_NOTE_CHOKE) {
+        auto &n = *(const clap_event_note_t *)h;
+        if (n.key >= 0)
+          rt.play(l, r, 0, rate, n.key,
+                  h->type == CLAP_EVENT_NOTE_ON ? float(n.velocity) : 0);
+        else
+          rt.reset();
+      } else if (h->type == CLAP_EVENT_MIDI) {
+        auto m = ((const clap_event_midi_t *)h)->data;
+        int op = m[0] >> 4;
+        if (op == 8 || op == 9)
+          rt.play(l, r, 0, rate, m[1], op == 9 ? m[2] / 127.f : 0);
+        if (op == 11 && m[1] == 1)
+          rt.play(l, r, 0, rate, -2, m[2] / 127.f);
+        if (op == 11 && m[1] == 64)
+          rt.play(l, r, 0, rate, -5, m[2] / 127.f);
+        if (op == 14)
+          rt.play(l, r, 0, rate, -3, (m[1] + 128 * m[2] - 8192) / 8192.f);
+        if (op == 11 && (m[1] == 123 || m[1] == 120))
+          rt.reset();
+      }
+    }
+  }
+};
+Instrument *obj(Plugin p) { return (Instrument *)p->plugin_data; }
+clap_process_status CLAP_ABI process(Plugin p, const clap_process_t *io) {
+  auto &s = *obj(p);
+  Instrument::Read read(s);
+  auto &rt = *read.data;
+  s.notify(rt, io->out_events);
+  if (!io->audio_outputs_count || !io->audio_outputs[0].data32)
+    return CLAP_PROCESS_ERROR;
+  auto output = io->audio_outputs[0].data32;
+  io->audio_outputs[0].constant_mask = 0;
+  if (io->transport && (io->transport->flags & CLAP_TRANSPORT_HAS_TEMPO))
+    rt.play(output[0], output[1], 0, s.rate, -4, float(io->transport->tempo));
+  auto in = io->in_events;
+  unsigned at = 0;
+  auto run = [&](unsigned end) {
+    if (end > at) {
+      rt.play(output[0] + at, output[1] + at, end - at, s.rate);
+      at = end;
+    }
+  };
+  for (unsigned i = 0; in && i < in->size(in); ++i) {
+    auto h = in->get(in, i);
+    run(std::min(io->frames_count, h->time));
+    s.event(rt, h, output[0] + at, output[1] + at);
+  }
+  run(io->frames_count);
+  return CLAP_PROCESS_CONTINUE;
+}
+
+const clap_plugin_audio_ports_t audioPorts = {
+    [](Plugin, bool input) -> uint32_t { return input ? 0 : 1; },
+    [](Plugin, uint32_t idx, bool input, clap_audio_port_info_t *a) {
+      if (idx || input)
+        return false;
+      *a = {};
+      a->id = 0;
+      std::strcpy(a->name, "Stereo");
+      a->flags = CLAP_AUDIO_PORT_IS_MAIN;
+      a->port_type = CLAP_PORT_STEREO;
+      a->channel_count = 2;
+      a->in_place_pair = CLAP_INVALID_ID;
+      return true;
+    }};
+const clap_plugin_note_ports_t notePorts = {
+    [](Plugin, bool input) -> uint32_t { return input ? 1 : 0; },
+    [](Plugin, uint32_t idx, bool input, clap_note_port_info_t *a) {
+      if (idx || !input)
+        return false;
+      *a = {};
+      a->id = 0;
+      std::strcpy(a->name, "Notes");
+      a->supported_dialects = CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI;
+      a->preferred_dialect = CLAP_NOTE_DIALECT_MIDI;
+      return true;
+    }};
+const clap_plugin_tail_t tail = {
+    [](Plugin p) { return unsigned(obj(p)->rate * 10); }};
+const clap_plugin_params_t params = {
+    [](Plugin) -> uint32_t { return Num; },
+    [](Plugin p, uint32_t j, clap_param_info_t *info) {
+      if (j >= Num)
+        return false;
+      *info = {};
+      info->id = Base + j;
+      info->flags = CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_REQUIRES_PROCESS;
+      Instrument::Read read(*obj(p));
+      auto &rt = *read.data;
+      Text name = rt.bindings[j].empty() ? "Free" : "Inactive";
+      for (auto &c : rt.controls)
+        if (c.slot == j)
+          name = c.name.c_str();
+      snprintf(info->name, sizeof info->name, "K%03u %s", j + 1, name);
+      info->max_value = 1;
+      constexpr double defaults[] = {.55, 0., .5569716761534184};
+      if (j < 3)
+        info->default_value = defaults[j];
+      return true;
+    },
+    [](Plugin p, clap_id id, double *v) {
+      if (id - Base >= Num)
+        return false;
+      Instrument::Read read(*obj(p));
+      *v = read.data->values[id - Base];
+      return true;
+    },
+    [](Plugin, clap_id id, double v, char *text, uint32_t n) {
+      return snprintf(text, n, "%.3f", v) > 0;
+    },
+    [](Plugin, clap_id id, Text text, double *v) {
+      char *end;
+      *v = strtod(text, &end);
+      return end != text && !*end && *v >= 0 && *v <= 1;
+    },
+    [](Plugin p, const clap_input_events_t *in,
+       const clap_output_events_t *out) {
+      auto &s = *obj(p);
+      Instrument::Read read(s);
+      s.notify(*read.data, out);
+      for (unsigned i = 0; in && i < in->size(in); i++)
+        s.event(*read.data, in->get(in, i));
+    }};
+const clap_plugin_state_t state = {
+    [](Plugin p, const clap_ostream_t *stream) {
+      try {
+        Instrument::Read read(*obj(p));
+        auto data = read.data->snapshot().dump();
+        uint32_t n = uint32_t(data.size());
+        data.insert(0, (char *)&n, 4);
+        size_t offset = 0;
+        while (offset < data.size()) {
+          auto w =
+              stream->write(stream, data.data() + offset, data.size() - offset);
+          if (w <= 0)
+            return false;
+          offset += w;
+        }
+        return true;
+      } catch (...) {
+        return false;
+      }
+    },
+    [](Plugin p, const clap_istream_t *stream) {
+      try {
+        auto take = [&](char *dest, size_t n) {
+          while (n) {
+            auto r = stream->read(stream, dest, n);
+            require(r > 0 && r <= n);
+            dest += r;
+            n -= r;
+          }
+        };
+        uint32_t size;
+        take((char *)&size, 4);
+        require(size <= 64 * 1024 * 1024);
+        std::string data(size, 0);
+        take(data.data(), size);
+        auto snap = Json::parse(data);
+        auto s = obj(p);
+        auto rt = std::make_unique<Runtime>();
+        rt->prepare(snap.at("pack"), snap.at("preset"),
+                    snap.at("slots").get<Slots>(), s->current.get());
+        for (int i = 0; i < Num * 2; i++) {
+          double v = snap.at("values").at(i);
+          require(v >= 0 && v <= 1);
+          rt->values[i] = v;
+        }
+        s->install(std::move(rt));
+        s->source.clear();
+        s->status = "Project snapshot";
+        return true;
+      } catch (...) {
+        return false;
+      }
+    }};
+
+#include "Editor.h"
+const void *CLAP_ABI extension(Plugin, const char *id) {
+  if (!std::strcmp(id, CLAP_EXT_GUI))
+    return &gui;
+  if (!std::strcmp(id, CLAP_EXT_AUDIO_PORTS))
+    return &audioPorts;
+  if (!std::strcmp(id, CLAP_EXT_NOTE_PORTS))
+    return &notePorts;
+  if (!std::strcmp(id, CLAP_EXT_PARAMS))
+    return &params;
+  if (!std::strcmp(id, CLAP_EXT_STATE))
+    return &state;
+  if (!std::strcmp(id, CLAP_EXT_TAIL))
+    return &tail;
+  return nullptr;
+}
+const clap_plugin_factory_t factory = {
+    [](const clap_plugin_factory_t *) -> uint32_t { return 1; },
+    [](const clap_plugin_factory_t *,
+       uint32_t index) -> const clap_plugin_descriptor_t * {
+      return index ? nullptr : &Descriptor;
+    },
+    [](const clap_plugin_factory_t *, const clap_host_t *host,
+       const char *id) -> Plugin {
+      if (!host || !clap_version_is_compatible(host->clap_version) ||
+          std::strcmp(id, Descriptor.id))
+        return nullptr;
+      Instrument *i;
+      try {
+        i = new Instrument(host);
+      } catch (...) {
+        return nullptr;
+      }
+      if (!i)
+        return nullptr;
+      i->plugin = {&Descriptor,
+                   i,
+                   [](Plugin) { return true; },
+                   [](Plugin p) {
+                     gui.destroy(p);
+                     delete obj(p);
+                   },
+                   [](Plugin p, double sr, uint32_t, uint32_t) {
+                     if (!(sr >= 1 && sr <= 1536000))
+                       return false;
+                     auto i = obj(p);
+                     i->rate = float(sr);
+                     i->current->reset();
+                     return true;
+                   },
+                   [](Plugin) {},
+                   [](Plugin) { return true; },
+                   [](Plugin) {},
+                   [](Plugin p) {
+                     Instrument::Read read(*obj(p));
+                     read.data->reset();
+                   },
+                   process,
+                   extension,
+                   [](Plugin) {}};
+      return &i->plugin;
+    }};
+} // namespace
+extern "C" CLAP_EXPORT const clap_plugin_entry_t clap_entry = {
+    CLAP_VERSION, [](const char *) { return true; }, []() {},
+    [](const char *id) -> const void * {
+      return !std::strcmp(id, CLAP_PLUGIN_FACTORY_ID) ? &factory : nullptr;
+    }};

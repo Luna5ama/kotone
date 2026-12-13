@@ -1,0 +1,59 @@
+{
+  "formatVersion": 2,
+  "instrumentId": "org.example.kotone.glass",
+  "name": "Glass FM",
+  "dsp": {
+    "abiVersion": 1,
+    "stateVersion": 1,
+    "portableEntry": true
+  },
+  "controls": [
+    {
+      "id": "tone",
+      "semantic": "common.brightness.v1",
+      "name": "Brightness",
+      "description": "向右转会增强高频泛音，声音从圆润变得清亮。",
+      "type": "knob",
+      "unit": "%",
+      "min": 0,
+      "max": 100,
+      "default": 55,
+      "curve": "linear",
+      "automatable": true
+    },
+    {
+      "id": "index",
+      "name": "FM Index",
+      "description": "控制调制深度。零值保留纯净的载波，增大后会出现更密的金属泛音。",
+      "type": "knob",
+      "unit": "rad",
+      "min": 0,
+      "max": 8,
+      "default": 0.8,
+      "curve": "linear",
+      "automatable": true
+    },
+    {
+      "id": "decay",
+      "name": "Decay",
+      "description": "控制按住琴键时声音自然衰减的时间。数值越大，余音越长。",
+      "type": "knob",
+      "unit": "ms",
+      "min": 50,
+      "max": 5000,
+      "default": 650,
+      "curve": "log",
+      "automatable": true
+    }
+  ],
+  "structures": [
+    { "id": "pair", "constants": { "operators": 2, "routing": "serial" } },
+    { "id": "twin", "constants": { "operators": 4, "routing": "two-pairs" } }
+  ],
+  "defaultPreset": "clear",
+  "presets": [
+    { "id": "clear", "name": "Clear", "structure": "pair", "values": { "tone": 55, "index": 0, "decay": 650 } },
+    { "id": "bell", "name": "Bell", "structure": "pair", "values": { "tone": 72, "index": 2.1, "decay": 1600 } },
+    { "id": "chime", "name": "Chime", "structure": "twin", "values": { "tone": 80, "index": 1.5, "decay": 2400 } }
+  ]
+}
