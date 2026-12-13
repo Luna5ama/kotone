@@ -14,6 +14,7 @@ dependencies {
     testImplementation(kotlin("test"))
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3")
+    implementation("it.unimi.dsi:fastutil:8.5.12")
 }
 
 tasks.test {

@@ -12,3 +12,7 @@ val Int.isOdd: Boolean
 fun clamp(v: Float, min: Float, max: Float) :Float {
     return max(min, min(v, max))
 }
+
+fun clamp(v: Double, min: Double, max: Double) :Double {
+    return max(min, min(v, max))
+}

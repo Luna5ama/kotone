@@ -2,6 +2,7 @@ package dev.luna5ama.kotone
 
 import dev.luna5ama.kotone.utils.*
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.sin
 
@@ -50,6 +51,27 @@ fun interface Oscillator {
                 val r = v.y * clamp(panning + 1.0f, 0.0f, 1.0f) + v.x * clamp(panning, 0.0f, 1.0f)
                 Vec2f(l * amplitude, r * amplitude)
             }
+        }
+    }
+
+    class LerpWaveTable private constructor(private val waves: FloatArray, dummy: Boolean) : Oscillator {
+        constructor(waves: FloatArray) : this(waves.copyOf(), false)
+
+        override fun f2(x: Float, freq: Float): Vec2f {
+            val p = (x * freq % 1.0f + 1.0f) % 1.0f * waves.size
+            val delta = p % 1.0f
+            val v0 = waves[p.toInt() % waves.size]
+            val v1 = waves[ceil(p).toInt() % waves.size]
+            return Vec2f(v0 * (1.0f - delta) + v1 * delta)
+        }
+    }
+
+    class WaveTable private constructor(private val waves: FloatArray, dummy: Boolean) : Oscillator {
+        constructor(waves: FloatArray) : this(waves.copyOf(), false)
+
+        override fun f2(x: Float, freq: Float): Vec2f {
+            val p = (x * freq % 1.0f + 1.0f) % 1.0f * waves.size
+            return Vec2f(waves[p.toInt() % waves.size])
         }
     }
 
