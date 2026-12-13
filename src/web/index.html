@@ -63,14 +63,6 @@
     <canvas id="roll" tabindex="0" data-tip="Piano roll"></canvas>
   </section>
   <footer class="chrome">
-    <div id="strip">
-      <span id="elapsed">0:00</span>
-      <div class="line">
-        <input type="range" id="seek" min="0" max="1" value="0" step="any" data-tip="Seek">
-        <i id="region" hidden></i>
-      </div>
-      <span id="total">0:00</span>
-    </div>
     <div id="controls">
       <div class="left sound">
         <button id="mute" data-icon="Volume2" data-tip="Mute"></button>
@@ -78,12 +70,26 @@
         <div id="meter"><i></i></div>
         <button data-panel="speedPanel" id="speed" data-tip="Playback speed">1×</button>
       </div>
-      <div id="transport">
-        <button id="record" data-panel="capture" data-tip="Record" data-icon="Circle"></button>
-        <button id="prev" data-icon="SkipBack" data-tip="Previous"></button>
-        <button id="play" data-icon="Play" data-tip="Play" disabled></button>
-        <button id="next" data-icon="SkipForward" data-tip="Next"></button>
-        <button id="loop" data-panel="loops" data-icon="Repeat" data-tip="Loop"></button>
+      <div id="desk">
+        <div id="transport">
+          <button id="record" data-panel="capture" data-tip="Record" data-icon="Circle"></button>
+          <button id="prev" data-icon="SkipBack" data-tip="Previous"></button>
+          <button id="play" data-icon="Play" data-tip="Play" disabled></button>
+          <button id="next" data-icon="SkipForward" data-tip="Next"></button>
+          <button id="loop" data-panel="loops" data-icon="Repeat" data-tip="Loop"></button>
+        </div>
+        <div id="strip">
+          <div class="line">
+            <canvas id="overview" width="960" height="90" aria-hidden="true"></canvas>
+            <i id="region" hidden></i>
+            <input type="range" id="seek" min="0" max="1" value="0" step="any" data-tip="Seek">
+          </div>
+          <div class="times"><span id="elapsed">0:00</span><span id="total">0:00</span></div>
+        </div>
+        <div id="position">
+          <div><small data-i="Bar"></small> <b id="bar"></b><span class="beatDot">·</span><b id="beat"></b></div>
+          <div><span id="signature"></span><span><b id="bpm"></b> BPM</span></div>
+        </div>
       </div>
       <div class="right">
         <button id="live" data-panel="input" data-icon="KeyboardMusic" data-tip="Play live"></button>
@@ -95,6 +101,7 @@
       <a href="https://creativecommons.org/licenses/by-sa/3.0/de/" target="_blank" rel="noopener">CC BY-SA 3.0 DE</a></div>
     <span id="recStatus" hidden>● REC</span>
   </footer>
+  <div id="edgeProgress" aria-hidden="true"></div>
   <aside id="panel" hidden>
     <div class="heading"><h2 id="heading"></h2><button data-icon="X" id="close" data-tip="Close"></button></div>
     <section id="library" data-name="Music library">

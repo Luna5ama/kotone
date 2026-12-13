@@ -2,20 +2,18 @@ import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { FXAAPass } from "three/addons/postprocessing/FXAAPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
-import { sky, glass, beams, lights, focusShader } from "./materials.js";
+import { emitSparks, noise, sparkLifetime } from "./particles.js";
+import { sky, stars, glass, beams, lights, focusShader } from "./materials.js";
 import { clamp, isBlack } from "./midi.js";
 
 const keys = Array.from({ length: 88 }, (_, i) => i + 21);
 const X = [];
 let white = 0;
 for (const m of keys) X[m] = isBlack(m) ? white - 26 : white++ - 25.5;
-const noise = (i) => {
-  const v = Math.sin(i * 12.9898 + 78.233) * 43758.54;
-  return v - Math.floor(v);
-};
 const rate = 11;
 const pos = new T.Vector3(),
   rot = new T.Quaternion(),
@@ -23,44 +21,6 @@ const pos = new T.Vector3(),
 const matrix = new T.Matrix4(),
   xAxis = new T.Vector3(1, 0, 0);
 const quality = ["low", "medium", "high", "ultra"];
-
-// Keep a dense top face for shallow, faceted relief. The bevel and the glass grain
-// stay in object coordinates when a key pivots or the camera moves.
-function keyGeometry(dark) {
-  const width = dark ? 0.6 : 0.914,
-    height = dark ? 0.68 : 0.86,
-    length = dark ? 4.1 : 6.56;
-  const r = dark ? 0.107 : 0.136;
-  const geo = new T.BoxGeometry(width, height, length, 12, 8, 32);
-  const p = geo.attributes.position,
-    n = geo.attributes.normal;
-  const half = new T.Vector3(width, height, length).multiplyScalar(0.5);
-  const inner = half.clone().subScalar(r);
-  const center = new T.Vector3(),
-    point = new T.Vector3(),
-    normal = new T.Vector3();
-  for (let i = 0; i < p.count; ++i) {
-    point.fromBufferAttribute(p, i);
-    // Concentrate the outer three rings of vertices around each quarter-circle.
-    for (const [axis, count] of [
-      ["x", 12],
-      ["y", 8],
-      ["z", 32],
-    ]) {
-      const j = (Math.abs(point[axis]) / half[axis]) * count * 0.5;
-      const d = count * 0.5 - 3;
-      point[axis] = Math.sign(point[axis]) * (j <= d ? (j / d) * inner[axis] : inner[axis] + ((j - d) * r) / 3);
-    }
-    center.copy(point);
-    for (const a of ["x", "y", "z"]) center[a] = clamp(center[a], -inner[a], inner[a]);
-    normal.subVectors(point, center).normalize();
-    const bump = 0.013 * (noise(Math.round(point.x * 100) * 71 + Math.round(point.z * 100)) - 0.5);
-    point.copy(center).addScaledVector(normal, r + bump);
-    p.setXYZ(i, point.x, point.y, point.z);
-    n.setXYZ(i, normal.x, normal.y, normal.z);
-  }
-  return geo;
-}
 
 function batch(scene, geometry, material, count, attribute) {
   const mesh = new T.InstancedMesh(geometry, material, count);
@@ -84,6 +44,7 @@ export class Stage {
   level = 2;
   samples = [];
   activity = new Float32Array(128);
+  depression = new Float32Array(128);
   trails = [];
   live = new Map();
   settings = {};
@@ -94,44 +55,71 @@ export class Stage {
 
   constructor(canvas) {
     this.canvas = canvas;
-    const renderer = (this.renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: false }));
+    const renderer = (this.renderer = new T.WebGLRenderer({ canvas }));
     renderer.toneMapping = T.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.02;
     const scene = this.scene;
     const u = (this.u = {
       tint: { value: new T.Color("#486dff") },
-      clock: { value: 0 },
       head: { value: 0 },
-      bass: { value: 0 },
-      energy: { value: 0 },
       pixels: { value: 1 },
-      drift: { value: 0 },
+      pixelRatio: { value: 1 },
+      skyScale: { value: 1 },
+      resonance: { value: 0 },
+      inverseProjection: { value: this.camera.projectionMatrixInverse },
     });
-    scene.add(sky(u));
+    scene.add(sky(u), stars(u));
     this.rows = [false, true].map((dark) => {
       const notes = keys.filter((k) => isBlack(k) === dark);
-      const geo = keyGeometry(dark);
-      const mesh = batch(scene, geo, glass(u, dark), notes.length, "strike");
+      const length = dark ? 3.13 : 5.04;
+      const geo = new RoundedBoxGeometry(
+        dark ? 0.6 : 0.914,
+        dark ? 0.68 : 0.86,
+        length,
+        4,
+        dark ? 0.107 : 0.136,
+      );
+      const mesh = batch(scene, geo, glass(u, dark, length), notes.length, "strike");
+      mesh.userData.length = length;
       mesh.userData.keys = notes;
       mesh.renderOrder = dark ? 3 : 2;
       return mesh;
     });
     const barGeometry = new RoundedBoxGeometry(0.83, 0.4, 1, 2, 0.13);
     this.bars = batch(scene, barGeometry, beams(u), 2048, "strengthIn");
-    this.glow = lights(u, 15000);
+    this.glow = lights(u, 24576);
     scene.add(this.glow.mesh);
-    this.hdr = renderer.extensions.has("EXT_color_buffer_float");
-    if (this.hdr) {
-      this.composer = new EffectComposer(renderer);
-      this.composer.addPass(new RenderPass(scene, this.camera));
-      this.bloom = new UnrealBloomPass(new T.Vector2(1, 1), 0.48, 0.52, 0.72);
+    const hdr = renderer.extensions.has("EXT_color_buffer_float");
+    const target = new T.WebGLRenderTarget(1, 1, {
+      type: hdr ? T.HalfFloatType : T.UnsignedByteType,
+      // Keep enough precision for dark gradients on devices limited to 8-bit targets.
+      colorSpace: hdr ? T.NoColorSpace : T.SRGBColorSpace,
+    });
+    this.composer = new EffectComposer(renderer, target);
+    this.composer.addPass(new RenderPass(scene, this.camera));
+    if (hdr) {
+      this.bloom = new UnrealBloomPass(new T.Vector2(1, 1), 0.22, 0.44, 0.83);
       this.composer.addPass(this.bloom);
-      for (const target of [this.composer.renderTarget1, this.composer.renderTarget2])
-        target.depthTexture = new T.DepthTexture(target.width, target.height);
+      for (const buffer of [this.composer.renderTarget1, this.composer.renderTarget2])
+        buffer.depthTexture = new T.DepthTexture(buffer.width, buffer.height);
       this.lens = new ShaderPass(focusShader(this.camera));
       this.composer.addPass(this.lens);
-      this.composer.addPass(new OutputPass());
     }
+    // FXAA uses the contrast of the final, tone-mapped sRGB image.
+    this.composer.addPass(new OutputPass());
+    const fxaa = new FXAAPass();
+    // This target has no mipmaps. Explicit LOD avoids undefined derivatives
+    // in FXAA's variable-length edge search on ANGLE/D3D. A single return
+    // also sidesteps its spurious uninitialized-result warning. Keep fine
+    // subpixel highlights in the glass and sparks while smoothing outlines.
+    fxaa.material.fragmentShader = fxaa.material.fragmentShader
+      .replace("texture( tex2D, uv )", "textureLod( tex2D, uv, 0.0 )")
+      .replace("_SubpixelBlending = 1.0", "_SubpixelBlending = 0.56")
+      .replace(
+        /if \( ShouldSkipPixel\( luminance \) \) \{\s*return Sample\( tex2D, uv \);\s*\}([\s\S]*?)return Sample/,
+        "if ( !ShouldSkipPixel( luminance ) ) {$1} return Sample",
+      );
+    this.composer.addPass(fxaa);
     new ResizeObserver(() => this.resize()).observe(canvas);
     this.resize();
   }
@@ -156,10 +144,10 @@ export class Stage {
     );
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(w, h, false);
-    if (this.composer && this.level >= 2) {
-      this.composer.setSize(Math.floor(w * ratio), Math.floor(h * ratio));
-      this.bloom.strength = this.level === 3 ? 0.58 : 0.39;
-    }
+    this.u.pixelRatio.value = ratio;
+    this.u.skyScale.value = clamp(w / 1200, 0.48, 1.2);
+    this.composer.setSize(this.canvas.width, this.canvas.height);
+    if (this.bloom) this.bloom.enabled = this.level >= 2;
     this.canvas.dataset.quality = quality[this.level];
     this.width = w;
     this.height = h;
@@ -259,13 +247,13 @@ export class Stage {
   note(key, velocity) {
     if (X[key] === undefined) return;
     const now = performance.now() / 1000;
+    const previous = this.live.get(key);
+    if (previous) previous.off = now;
     if (velocity) {
       const item = { key, velocity, on: now, off: Infinity };
       this.live.set(key, item);
       this.trails.push(item);
     } else {
-      const note = this.live.get(key);
-      if (note) note.off = now;
       this.live.delete(key);
     }
   }
@@ -278,42 +266,53 @@ export class Stage {
     bars.setMatrixAt(bars.count, matrix.compose(pos, rot.identity(), scale));
     bars.geometry.attributes.strengthIn.setX(bars.count++, strength);
     const haze = 1 - T.MathUtils.smoothstep(Math.abs(z - this.u.head.value), 13, 81);
-    this.glow.put(x, y + 0.36, z - length * 0.5, 3.3 + Math.min(length, 6), (0.115 + strength * 0.15) * haze);
+    this.glow.put(
+      x,
+      y + 0.36,
+      z - Math.min(2.4, length * 0.5),
+      3.3 + Math.min(length, 6),
+      (0.046 + strength * 0.083) * haze,
+    );
     const influence = Math.max(0, 1 - Math.abs(this.u.head.value - z) / 10);
-    if (influence > 0) this.glow.put(x, y + 0.72, this.u.head.value + 0.5, 8, 0.19 * influence);
+    if (influence > 0) this.glow.put(x, y + 0.72, this.u.head.value + 0.5, 8, 0.07 * influence);
   }
 
-  impact(key, age, since, v, seed, pedal, high) {
-    const x = X[key],
-      y = isBlack(key) ? 0.8 : 0.23,
-      z = this.u.head.value;
-    const tail = Math.exp(-Math.max(0, since) * (pedal > 0.4 ? 3 : 8));
-    const power = (0.5 + v) * tail;
-    this.activity[key] = Math.max(this.activity[key], since < 0 ? 0.51 + v : tail * 0.46);
-    if (power < 0.012) return;
-    this.glow.put(x, y + 0.2, z + 0.3, 6.8, power * 0.94);
-    this.glow.put(x, y + 0.1, z + 2.9, 5, power * 0.77);
-    this.glow.put(x, y + 0.1, z + 6.8, 13, power * 0.26);
-    this.glow.put(x, y + 0.14, z + 0.18, 1.8, power * 2.6, 0.66);
-    this.glow.put(x, y + 0.34, z - 0.6, 13, power * 0.12);
-    if (this.settings.reduce) return;
-    const count = [7, 24, 60, 112][this.level] * (0.74 + high * 0.54);
-    for (let i = 0; i < count; ++i) {
-      const s = i * 7 + seed * 19;
-      const a = Math.min(age * 2 + 0.08, 0.95) * noise(s + 1) + Math.max(0, since) * 0.96;
-      const r = 0.38 + a * 1.8;
-      const dx = (noise(s) - 0.5) * r + 0.24 * Math.sin(a * 7 + key) * a;
-      const dy = a * (1 + noise(s + 2) * 6) - a * a * 2.2;
-      const dz = a * (0.45 + noise(s + 3) * 2.8);
-      this.glow.put(
-        x + dx,
-        y + dy,
-        z + dz,
-        0.09 + noise(s + 4) * 0.23,
-        power * (1 - 0.62 * a) * 2.5,
-        noise(s + 5) * 0.74,
+  impact(key, age, since, v, seed, pedal) {
+    const release = Math.max(0, since);
+    const attack = T.MathUtils.smoothstep(age, 0, 0.085);
+    const power = (0.33 + 0.62 * v) * attack * Math.exp(-release * (pedal > 0.4 ? 4.2 : 6.3));
+    this.activity[key] = Math.max(this.activity[key], power);
+    this.depression[key] = Math.max(
+      this.depression[key],
+      T.MathUtils.smoothstep(age, 0, 0.032) * Math.exp(-release * 21),
+    );
+    if (!this.settings.reduce && since < sparkLifetime) {
+      emitSparks(
+        this.glow,
+        this.level,
+        X[key],
+        isBlack(key) ? 0.87 : 0.32,
+        this.u.head.value,
+        age,
+        since,
+        v,
+        seed,
       );
     }
+  }
+
+  // Merge overlapping releases per key so rapid repetitions don't stack flares.
+  keyLight(key, dark, length) {
+    const power = this.activity[key] * (1 + 0.16 * this.u.resonance.value);
+    if (power < 0.012) return;
+    const x = X[key],
+      y = dark ? 0.8 : 0.23,
+      z = this.u.head.value;
+    this.glow.put(x, y + 0.2, z + 0.3, 5.8, power * 0.49);
+    this.glow.put(x, y + 0.1, z + length * 0.48, 4, power * 0.35);
+    this.glow.put(x, y + 0.1, z + length, 9, power * 0.11);
+    this.glow.put(x, y + 0.14, z + 0.18, 1.64, power * 0.91, 0.34);
+    this.glow.put(x, y + 0.34, z - 0.6, 12, power * 0.069);
   }
 
   frame(now, audio) {
@@ -326,13 +325,18 @@ export class Stage {
     const time = audio.visualTime,
       notes = audio.score.notes,
       head = -time * rate;
-    const { bass, high, peak } = audio.levels;
+    // Some files end exactly at note-off. Keep the final release running
+    // after transport stops, while a pause mid-piece still freezes the score.
+    if (audio.playing || time < audio.score.duration) this.finishedAt = null;
+    else this.finishedAt ??= now;
+    const effectTime = time + (now - (this.finishedAt ?? now));
     const reduced = this.settings.reduce;
     this.u.head.value = head;
-    this.u.clock.value = reduced ? 0 : now;
-    this.u.drift.value = reduced ? 0 : time;
-    this.u.bass.value = bass;
-    this.u.energy.value = peak;
+    const response = 0.5 * audio.levels.bass + 0.3 * audio.levels.high + 0.2 * audio.levels.peak;
+    this.u.resonance.value = reduced
+      ? 0
+      : T.MathUtils.damp(this.u.resonance.value, response, 4.2, Math.max(0, elapsed));
+    this.depression.fill(0);
     this.activity.fill(0);
     this.bars.count = 0;
     let focus = 0,
@@ -342,7 +346,7 @@ export class Stage {
     for (let i = 0; i < notes.length; ++i) {
       const { on, off, key, velocity } = notes[i];
       if (this.liveView || on > time + 9.65) break;
-      if (off < time - 1.35 || X[key] === undefined) continue;
+      if (off < effectTime - 1.35 || X[key] === undefined) continue;
       const v = velocity / 127,
         x = X[key],
         dark = isBlack(key);
@@ -356,20 +360,20 @@ export class Stage {
           weight += factor;
         }
       }
-      if (time >= on) this.impact(key, time - on, time - off, v, i, pedal, high);
+      if (time >= on) this.impact(key, effectTime - on, effectTime - off, v, i, pedal);
     }
     if (weight) this.focus = T.MathUtils.damp(this.focus || 0, focus / weight, 0.9, Math.min(elapsed, 0.1));
     this.trails = this.trails.filter((n) => n.off > now - 7);
     for (const { key, on, off, velocity } of this.trails) {
-      const age = now - on,
+      const age = Math.max(0, now - on),
         since = now - off,
         dark = isBlack(key);
-      if (since < 1) this.impact(key, age, since, velocity, key, pedal, high);
+      if (since < 1.35) this.impact(key, age, since, velocity, Math.floor(on * 1000) + key, pedal);
       this.bar(
         X[key],
         dark ? 0.8 : 0.24,
         head - rate * Math.max(since, 0),
-        Math.min(90, rate * (Math.min(now, off) - on) + 0.22),
+        Math.min(90, rate * Math.min(age, off - on) + 0.22),
         dark,
         velocity,
       );
@@ -379,13 +383,14 @@ export class Stage {
     for (const mesh of this.rows) {
       mesh.userData.keys.forEach((m, i) => {
         const dark = isBlack(m),
-          length = dark ? 4.1 : 6.56;
-        const press = Math.min(1, this.activity[m] * 1.4);
+          length = mesh.userData.length;
+        this.keyLight(m, dark, length);
+        const press = this.depression[m];
         pos.set(X[m], (dark ? 0.3 : -0.43) - press * 0.16, head + length / 2);
         rot.setFromAxisAngle(xAxis, (press * 0.31) / length);
         mesh.setMatrixAt(i, matrix.compose(pos, rot, scale));
         const neighbor = Math.max(this.activity[m - 1], this.activity[m + 1]);
-        mesh.geometry.attributes.strike.setX(i, this.activity[m] + neighbor * 0.081);
+        mesh.geometry.attributes.strike.setX(i, this.activity[m] + neighbor * 0.055);
       });
       commit(mesh, "strike");
     }
@@ -407,17 +412,17 @@ export class Stage {
         x,
         y,
         z + head,
-        0.07 + 0.21 * noise(i * 4 + 2),
-        life * shine * (0.21 + noise(i * 4 + 3) * 0.42),
+        0.05 + 0.15 * noise(i * 4 + 2),
+        life * shine * (0.1 + noise(i * 4 + 3) * 0.21),
         0.49,
       );
     }
     this.glow.finish();
-    if (this.level >= 2 && this.composer) {
+    if (this.lens) {
       this.lens.enabled = this.level === 3 && !reduced;
       this.lens.uniforms.depth.value = this.composer.readBuffer.depthTexture;
       this.lens.uniforms.focalDistance.value = this.camera.position.distanceTo(pos.set(0, 0, head));
-      this.composer.render();
-    } else this.renderer.render(this.scene, this.camera);
+    }
+    this.composer.render();
   }
 }

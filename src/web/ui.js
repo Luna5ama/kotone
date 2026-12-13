@@ -114,6 +114,7 @@ const zh = {
   "Zoom in": "放大",
   Shortcuts: "操作指南",
   Seek: "播放位置",
+  Bar: "小节",
   Mute: "静音",
   Unmute: "取消静音",
   Volume: "音量",

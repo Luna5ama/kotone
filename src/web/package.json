@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "python ../../tools/web_dist.py --player",
-    "test": "node --test ../../tests/midi.test.mjs && python ../../tests/player.py"
+    "test": "node --test ../../tests/midi.test.mjs ../../tests/particles.test.mjs && python ../../tests/player.py"
   },
   "dependencies": {
     "three": "0.180.0",

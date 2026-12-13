@@ -1,4 +1,4 @@
-import { library, instruments, readMidi, writeMidi, blank, timeline, clamp, clock } from "./midi.js";
+import { library, instruments, readMidi, writeMidi, blank, timeline, at, clamp, clock } from "./midi.js";
 import {
   $,
   all,
@@ -253,6 +253,7 @@ function checkpoint() {
 function changed(restart = true) {
   song.edited = true;
   audio.score = timeline(song);
+  drawOverview(audio.score);
   if (restart && audio.playing) audio.seek(audio.time);
   if (markers[1] > audio.score.duration) mark();
   roll?.refresh();
@@ -276,6 +277,7 @@ function setSong(next, time = 0, editor = false) {
   if (stage) stage.liveView = false;
   song = next;
   audio.score = timeline(song);
+  drawOverview(audio.score);
   audio.seek(clamp(time, 0, audio.score.duration));
   history.length = future.length = 0;
   mark();
@@ -364,6 +366,53 @@ function download() {
   setTimeout(() => URL.revokeObjectURL(link.href), 5000);
 }
 
+// A miniature piano roll doubles as the seek surface. Draw it only when
+// the score changes, so moving the playhead never repaints thousands of notes.
+function drawOverview(score) {
+  const canvas = $("overview");
+  const ctx = canvas.getContext("2d");
+  const { width, height } = canvas;
+  ctx.clearRect(0, 0, width, height);
+  if (!score.duration || !score.notes.length) return;
+  let lo = 127,
+    hi = 0;
+  for (const note of score.notes) {
+    lo = Math.min(lo, note.key);
+    hi = Math.max(hi, note.key);
+  }
+  const dx = width / score.duration;
+  const dy = (height - 5) / Math.max(12, hi - lo);
+  ctx.fillStyle = "#aac5ff";
+  for (const { on, off, key, velocity } of score.notes) {
+    ctx.globalAlpha = 0.36 + velocity / 205;
+    const y = (height - 5) / 2 + ((hi + lo) / 2 - key) * dy;
+    ctx.fillRect(on * dx, y, Math.max(3, (off - on) * dx), 5);
+  }
+}
+
+function readout(time) {
+  const { score } = audio;
+  const tick = score.ticks(time);
+  const meter = at(score.meters, tick);
+  const tempo = at(score.tempos, time, "sec");
+  const delta = tick - meter.tick;
+  const bar = meter.bar + Math.floor(delta / meter.length);
+  const beat = 1 + Math.floor(((delta % meter.length) * meter.numerator) / meter.length);
+  const bpm = Math.round((60 * audio.speed) / (tempo.rate * song.ppq));
+  const progress = scrubbing ? +$("seek").value : clamp(time / Math.max(0.01, score.duration), 0, 1);
+  if (!scrubbing) range($("seek"), progress);
+  $("edgeProgress").style.transform = "scaleX(" + progress + ")";
+  for (const [id, value] of [
+    ["elapsed", displayTime(time)],
+    ["bar", String(bar).padStart(3, "0")],
+    ["beat", String(beat).padStart(2, "0")],
+    ["signature", meter.numerator + "/" + meter.denominator],
+    ["bpm", String(bpm)],
+  ]) {
+    if ($(id).textContent !== value) $(id).textContent = value;
+  }
+}
+
 function frame(ms) {
   const now = ms / 1000,
     time = audio.visualTime;
@@ -371,8 +420,7 @@ function frame(ms) {
   $("meter").firstElementChild.style.height = Math.min(100, Math.sqrt(levels.peak) * 126) + "%";
   $("meter").firstElementChild.style.background = levels.peak > 0.98 ? "#ff858b" : "";
   if (audio.score) {
-    if (!scrubbing) range($("seek"), clamp(time / Math.max(0.01, audio.score.duration), 0, 1));
-    $("elapsed").textContent = displayTime(time);
+    readout(time);
     if (audio.recording) $("recStatus").textContent = "● REC  " + clock(time);
     if (editing) roll.frame(time);
     else stage?.frame(now, audio);
@@ -489,12 +537,7 @@ function bind() {
     },
     true,
   );
-  document.addEventListener("pointermove", (e) => {
-    if (e.pointerType === "touch") return;
-    if (e.clientY < 96 || e.clientY > innerHeight - 150 || e.target.closest("#panel,header,footer")) wake();
-    else if (audio.playing && !editing && !panel && !audio.recording && !scrubbing)
-      document.body.classList.add("idle");
-  });
+  document.addEventListener("pointermove", wake, { passive: true, capture: true });
   document.addEventListener("dragover", (e) => {
     e.preventDefault();
     $("drop").hidden = false;

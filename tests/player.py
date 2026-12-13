@@ -74,6 +74,14 @@ def exercise(page, url):
     assert page.evaluate(
         "document.querySelector('#space').getContext('webgl2') !== null"
     )
+    page.wait_for_function("document.querySelector('#bar').textContent === '001'")
+    assert page.inner_text("#signature") == "6/8"
+    assert page.inner_text("#bpm") == "80"
+    assert not page.is_visible("#edgeProgress")
+    assert page.evaluate("""() => {
+        const roll = document.querySelector('#overview');
+        return roll.getContext('2d').getImageData(0,0,roll.width,roll.height).data.some(n => n);
+    }""")
     page.screenshot(path=OUT / "player.png")
     page.mouse.move(640, 555)
     page.mouse.down()
@@ -81,8 +89,25 @@ def exercise(page, url):
     page.mouse.up()
     page.click("#play")
     page.wait_for_function("window.signal && window.signal()>0.00001")
-    page.wait_for_function("document.body.classList.contains('idle')")
-    page.mouse.move(70, 20)
+    page.wait_for_function(
+        "getComputedStyle(document.querySelector('footer')).opacity === '0'"
+    )
+    assert page.evaluate("""() => {
+        const edge = document.querySelector('#edgeProgress');
+        const box = edge.getBoundingClientRect();
+        const progress = +document.querySelector('#seek').value;
+        return getComputedStyle(edge).visibility === 'visible'
+          && getComputedStyle(edge).backgroundImage === 'none'
+          && box.left === 0 && box.bottom === innerHeight && box.width > 0
+          && Math.abs(progress * innerWidth - box.width) < 1;
+    }""")
+    page.mouse.move(640, 400)
+    page.wait_for_function(
+        "getComputedStyle(document.querySelector('footer')).opacity === '1'"
+    )
+    assert not page.is_visible("#edgeProgress")
+    page.mouse.move(641, 400)
+    assert not page.evaluate("document.body.classList.contains('idle')")
     page.click("#instrumentButton")
     assert page.locator(".dial").count() == 16
     page.select_option("#preset", label="Felt")
@@ -240,7 +265,11 @@ def exercise(page, url):
         "old=>JSON.parse(localStorage['kotone:settings']).pose.zoom < old", arg=zoom
     )
     page.click("[data-panel=settings]")
-    page.select_option("#quality", "low")
+    for quality in ["ultra", "medium", "high", "low"]:
+        page.select_option("#quality", quality)
+        page.wait_for_function(
+            "q => document.querySelector('#space').dataset.quality === q", arg=quality
+        )
     page.select_option("#language", "zh")
     page.check("#reduce")
     page.reload()
@@ -250,6 +279,10 @@ def exercise(page, url):
     assert page.evaluate("JSON.parse(localStorage['kotone:settings']).reduce")
     page.set_viewport_size({"width": 390, "height": 844})
     page.wait_for_timeout(250)
+    assert page.evaluate("""() => ['#desk', '#seek', '#credit'].every(id => {
+        const box = document.querySelector(id).getBoundingClientRect();
+        return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+    })""")
     page.touchscreen.tap(192, 495)
     page.wait_for_function("window.signal && signal()>1e-5")
     page.click("#libraryButton")

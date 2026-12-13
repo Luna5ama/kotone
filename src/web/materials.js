@@ -1,4 +1,5 @@
 import * as T from "three";
+import { noise as noiseAt } from "./particles.js";
 
 // All light calculations below are in linear RGB, including the emissive values above 1.
 const noise = `
@@ -19,6 +20,8 @@ const output = `
   #include <colorspace_fragment>
 `;
 
+// The nebula and stars use world directions, with no camera translation. Only
+// the foreground dust moves past the keyboard as we travel along the score.
 export function sky(uniforms) {
   const mesh = new T.Mesh(
     new T.PlaneGeometry(2, 2),
@@ -27,31 +30,42 @@ export function sky(uniforms) {
       depthTest: false,
       depthWrite: false,
       vertexShader: `
-      varying vec2 q;
-      void main() { q = uv; gl_Position = vec4(position.xy,1.,1.); }
+      uniform mat4 inverseProjection;
+      varying vec3 ray;
+      void main() {
+        ray = (inverseProjection * vec4(position.xy,1.,1.)).xyz * mat3(viewMatrix);
+        gl_Position = vec4(position.xy,1.,1.);
+      }
     `,
       fragmentShader: `
-      varying vec2 q;
+      varying vec3 ray;
       uniform vec3 tint;
-      uniform float clock, bass, energy, drift;
       ${noise}
-      void main() {
-        vec2 v = q-.5;
-        vec2 p = vec2(4.8*v.x, 3.6*v.y);
-        p += vec2(.12*sin(clock*.08),.017*drift);
-        float f = 0., amp = .55;
-        for(int i=0; i<5; i++){
-          f += amp*field(p);
-          p = mat2(1.71,1.24,-1.24,1.71)*p+4.1;
-          amp *= .48;
+      float clouds(vec2 p) {
+        float f=0., amp=.53;
+        for (int i=0; i<6; i++) {
+          f+=amp*field(p);
+          p=mat2(1.71,1.24,-1.24,1.71)*p+4.1;
+          amp*=.5;
         }
-        float cloud = smoothstep(.18,.94,f)*exp(-5.*abs(v.y+.045+.18*v.x-.10*f));
-        float hue = smoothstep(-.3,.35,v.x);
-        vec3 mist = mix(tint.bgr*.32 + tint*.7, tint, hue);
-        vec3 col = vec3(.0012,.0018,.0044);
-        col += mist * (cloud*(.072+.026*bass)+.015*exp(-6.*length(v)));
-        col *= 1.-.63*smoothstep(.22,.73,length(v));
-        col += (hash(gl_FragCoord.xy)-.5)*.0008;
+        return f;
+      }
+      void main() {
+        vec3 d=normalize(ray);
+        vec2 p = vec2(d.x+.38*d.z, .84*d.y-.54*d.z);
+        float warp = .83*clouds(p*4.7+1.6)+.17*field(d.zx*6.9);
+        float gas = clouds(p*vec2(5.,12.) + 2.1*warp + d.z*2.);
+        float veil = clouds(d.zy*vec2(6.,14.) + d.x*10. + gas*1.7 + .4*field(d.xz*8.));
+        float band = p.y-.26*d.x+.29*(warp-.5);
+        float glow = exp(-6.2*abs(band)) * smoothstep(.21,.76,gas);
+        float filament = exp(-25.*abs(band+.18*(gas-.45)));
+        float lanes = smoothstep(.26,.73,veil);
+        vec3 cool = mix(vec3(.18,.36,.89), tint, .24);
+        vec3 mist = mix(vec3(.52,.21,.68), cool, smoothstep(.2,.7,warp+.33*d.x));
+        vec3 col = vec3(.0018,.0026,.006);
+        col += mist * ((.039*glow+.021*filament*gas)*(.3+lanes)+.010*veil*veil);
+        col += vec3(.009,.015,.038) * pow(max(veil-.35,0.)*1.45,2.);
+        col += (hash(gl_FragCoord.xy)-.5)*.001;
         gl_FragColor=vec4(col,1.);
         ${output}
       }`,
@@ -62,9 +76,60 @@ export function sky(uniforms) {
   return mesh;
 }
 
-export function glass(uniforms, dark) {
+export function stars(uniforms) {
+  const geometry = new T.BufferGeometry();
+  const count = 32000;
+  const position = new T.BufferAttribute(new Float32Array(count * 3), 3);
+  const type = new T.BufferAttribute(new Float32Array(count * 2), 2);
+  for (let i = 0; i < count; i++) {
+    const y = noiseAt(i * 4) * 2 - 1;
+    const radius = Math.sqrt(1 - y * y);
+    const angle = noiseAt(i * 4 + 1) * 2 * Math.PI;
+    position.setXYZ(i, radius * Math.cos(angle), y, radius * Math.sin(angle));
+    type.setXY(i, noiseAt(i * 4 + 2) ** 7, noiseAt(i * 4 + 3));
+  }
+  geometry.setAttribute("position", position);
+  geometry.setAttribute("star", type);
+  const mesh = new T.Points(
+    geometry,
+    new T.ShaderMaterial({
+      uniforms,
+      blending: T.AdditiveBlending,
+      depthTest: false,
+      depthWrite: false,
+      vertexShader: `
+      attribute vec2 star;
+      uniform float pixelRatio, skyScale;
+      varying vec3 light;
+      varying float size;
+      void main() {
+        gl_Position = projectionMatrix*vec4(mat3(viewMatrix)*position,1.);
+        size = 2.8 + 8.*star.x;
+        gl_PointSize = size*max(pixelRatio,.85)*mix(.78,1.,skyScale);
+        vec3 color = mix(vec3(.37,.57,1.),vec3(1.,.84,.69),pow(star.y,3.));
+        light = color*(.053+.64*star.x)*skyScale;
+      }`,
+      fragmentShader: `
+      varying vec3 light;
+      varying float size;
+      void main() {
+        vec2 p = (gl_PointCoord-.5)*size;
+        float r2 = dot(p,p);
+        float core = exp(-r2*(2.45-.095*size));
+        float halo = exp(-r2*.18)*.044;
+        gl_FragColor = vec4(light*(core+halo),1.);
+        ${output}
+      }`,
+    }),
+  );
+  mesh.frustumCulled = false;
+  mesh.renderOrder = -9;
+  return mesh;
+}
+
+export function glass(uniforms, dark, length) {
   return new T.ShaderMaterial({
-    uniforms,
+    uniforms: { ...uniforms, halfLength: { value: length / 2 } },
     transparent: true,
     depthWrite: true,
     defines: { DARK: dark ? 1 : 0 },
@@ -76,52 +141,51 @@ export function glass(uniforms, dark) {
         local = position;
         heat = strike;
         mat4 model = modelMatrix * instanceMatrix;
-        vec3 p = position;
-        float grain=sin(p.x*15.+p.z*5.)*cos(p.z*12.-p.x*6.);
-        p += normal*(.007*grain);
-        world = (model*vec4(p,1.)).xyz;
+        world = (model*vec4(position,1.)).xyz;
         n = normalize(mat3(model)*normal);
         gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
       }`,
     fragmentShader: `
       uniform vec3 tint;
-      uniform float energy;
+      uniform float halfLength, resonance;
       varying vec3 local, world, n;
       varying float heat;
-      ${noise}
       void main() {
-        vec2 uv = local.xz + vec2(local.y*.7,world.x*.16);
-        vec2 cell = floor(uv*vec2(6.,4.));
-        float facet = hash(cell+step(fract(uv.x*6.),fract(uv.y*4.))*.375)-.5;
-        float fine = hash(floor(uv*230.))-.5;
-        vec3 roughNormal = normalize(cross(dFdx(world),dFdy(world)));
-        vec3 N = normalize(mix(n,roughNormal,.22)+vec3(facet*.09+fine*.065,.0,field(uv*16.)*.08-.04));
+        vec3 N = normalize(n);
         vec3 V = normalize(cameraPosition-world);
-        float fresnel=pow(1.-max(0.,dot(N,V)),3.);
-        float face=max(N.y,0.);
-        float len = ${dark ? "2.05" : "3.28"};
-        float pos = local.z/len*.5+.5;
-        float rim = 1.-smoothstep(.0,.092,min(${dark ? ".30" : ".457"}-abs(local.x),len-abs(local.z)));
-        float edge = smoothstep(.32,.64,abs(N.x)+.65*abs(N.z));
-        float side = pow(max(0.,dot(N,normalize(vec3(-.36,.72,.57)))),6.);
-        float sparkle = pow(max(0.,dot(reflect(-V,N),normalize(vec3(-.3,.66,-.69)))),12.);
-        float pooling = (.028+.12*face+.054*side+pos*.15+.058*facet+.043*fine);
-        vec3 base = vec3(.57,.73,1.)*pooling;
-        // Simulate light trapped inside the frosted slab and a bright polished bevel.
+        vec3 R = reflect(-V,N);
+        float fresnel = pow(1.-clamp(dot(N,V),0.,1.),3.);
+        float face = max(N.y,0.);
+        float pos = clamp(.5+.5*local.z/halfLength,0.,1.);
+        // Distance to the second nearest side of the box separates the narrow
+        // rounded rim from the flat front and side faces, even at low angles.
+        vec3 bounds = vec3(${dark ? ".30,.34" : ".457,.43"},halfLength);
+        vec3 d = bounds-abs(local);
+        float border = max(min(d.x,d.y),min(d.z,max(d.x,d.y)));
+        float rim = 1.-smoothstep(.036,.128,border);
+        float height = local.y / bounds.y * .5 + .5;
+        float strip = exp(-28.*abs(R.y-.63+.25*R.x-.12*sin(world.x*.19)));
+        float soft = smoothstep(-.22,.84,R.y+.16*R.x);
+        float inner = pow(abs(local.x) / bounds.x,4.) * face;
+        float bevel = smoothstep(.015,.24,1.-max(max(abs(N.x),abs(N.y)),abs(N.z)));
+        float band = exp(-18.*abs(height-.18));
         #if DARK == 1
-          base = vec3(.007,.012,.029)*(.32+.9*face+.25*facet+.17*fine);
-          base += vec3(.026,.048,.117)*(rim+fresnel+sparkle*.45);
+          vec3 base = vec3(.003,.008,.019)*(.65+.61*face+.8*pos);
+          base += vec3(.16,.28,.54)*(.046*inner+.087*rim+.088*fresnel+.058*strip);
+          base += vec3(.15,.29,.59)*(.14*bevel+.034*band);
+          float alpha = .84;
         #else
-          base *= mix(.59,1.,smoothstep(.52,.75,pos));
-          base += vec3(.14,.23,.39)*(rim+.68*fresnel+sparkle*.7);
+          vec3 base = vec3(.50,.72,1.)*(.023+.04*height+.07*face+.09*pos*face+.04*soft);
+          base *= .49+.51*smoothstep(.38,.77,pos);
+          base += vec3(.34,.55,.94)*(.12*inner+.15*rim+.063*fresnel+.065*strip);
+          base += vec3(.43,.68,1.)*(.28*bevel+.13*band);
+          float alpha = .28+.16*face;
         #endif
-        base *= 1.-.5*edge;
-        vec3 internal = mix(tint,vec3(.73,.9,1.),.16+.35*rim);
-        float hot = .6+1.3*exp(-3.*pos)+.2*energy;
-        vec3 col=mix(base,internal*hot,clamp(heat*1.7,.0,1.))+tint*(.015+heat*hot);
-        col+=vec3(.14,.23,.49)*pow(fresnel,3.);
-        col += tint*.044*pow(1.-pos,3.) + tint*.035*rim;
-        gl_FragColor=vec4(col,clamp(.75+.21*fresnel+.13*rim+.12*heat+.045*facet,.69,1.));
+        vec3 glow = mix(tint,vec3(.56,.78,1.),.10+.18*rim);
+        vec3 col = base + glow*heat*(.76+.93*exp(-3.*pos)+.12*resonance);
+        col += vec3(.42,.65,1.)*(.096*pow(fresnel,3.)+.095*rim*strip);
+        col += tint*.018*pow(1.-pos,3.);
+        gl_FragColor=vec4(col,min(1.,alpha+.11*fresnel+.22*rim+.24*heat));
         ${output}
       }`,
   });
@@ -150,10 +214,10 @@ export function beams(uniforms) {
       void main() {
         float d=abs(distanceZ);
         float fade=(1.-smoothstep(42.,107.,d))*(.58+.42*exp(-d*.033));
-        vec3 color = mix(tint*tint*1.72,vec3(.37,.66,1.),.032+.29*abs(n.x)+.15*max(0.,-local.x));
-        float core = 1.-smoothstep(.0,.75,d);
-        vec3 col = color*(.55+.63*max(0.,n.y)+strength*.85);
-        col += core*vec3(1.3,2.1,2.7)+tint*.21*(1.-smoothstep(.25,.44,abs(local.x)));
+        vec3 color = mix(tint*tint*1.26,vec3(.37,.66,1.),.032+.29*abs(n.x)+.15*max(0.,-local.x));
+        float core = 1.-smoothstep(.0,1.1,d);
+        vec3 col = color*(.46+.48*max(0.,n.y)+strength*.63);
+        col += core*vec3(.24,.41,.66)+tint*.15*(1.-smoothstep(.25,.44,abs(local.x)));
         col = mix(vec3(.002,.003,.009),col,fade);
         gl_FragColor=vec4(col,1.);
         ${output}
@@ -164,10 +228,13 @@ export function beams(uniforms) {
 // Camera-facing glows and fine sparks share one dynamic vertex buffer.
 export function lights(uniforms, capacity) {
   const geometry = new T.BufferGeometry();
-  for (const name of ["position", "params"])
+  for (const [name, size] of [
+    ["position", 3],
+    ["params", 4],
+  ])
     geometry.setAttribute(
       name,
-      new T.BufferAttribute(new Float32Array(3 * capacity), 3).setUsage(T.DynamicDrawUsage),
+      new T.BufferAttribute(new Float32Array(size * capacity), size).setUsage(T.DynamicDrawUsage),
     );
   const material = new T.ShaderMaterial({
     uniforms,
@@ -175,23 +242,24 @@ export function lights(uniforms, capacity) {
     transparent: true,
     depthWrite: false,
     vertexShader: `
-      attribute vec3 params;
-      uniform float pixels;
-      varying vec2 v;
+      attribute vec4 params;
+      uniform float pixels, pixelRatio;
+      varying vec3 v;
       void main() {
         vec4 eye = modelViewMatrix * vec4(position,1.);
         gl_Position = projectionMatrix * eye;
-        gl_PointSize=clamp(params.x*pixels/max(1.,-eye.z),1.,360.);
-        v=params.yz;
+        float diameter = params.x*pixels/max(1.,-eye.z);
+        gl_PointSize = params.w > .5 ? clamp(diameter,2.6*pixelRatio,6.*pixelRatio) : clamp(diameter,1.,360.);
+        v=params.yzw;
       }`,
     fragmentShader: `
       uniform vec3 tint;
-      varying vec2 v;
+      varying vec3 v;
       void main() {
         vec2 p=gl_PointCoord*2.-1.;
         float r2=dot(p,p);
         if(r2>1.) discard;
-        float glow=pow(max(0.,1.-sqrt(r2)),3.);
+        float glow=v.z>.5 ? exp(-5.3*r2) : pow(max(0.,1.-sqrt(r2)),3.);
         vec3 c=mix(tint,vec3(.85,.96,1.),v.y);
         gl_FragColor=vec4(c*v.x*glow,1.);
         ${output}
@@ -203,15 +271,15 @@ export function lights(uniforms, capacity) {
   let count = 0;
   return {
     mesh,
-    put(x, y, z, radius, power, white = 0) {
+    put(x, y, z, radius, power, white = 0, spark = false) {
       if (count >= capacity || power <= 0.0001) return;
       geometry.attributes.position.setXYZ(count, x, y, z);
-      geometry.attributes.params.setXYZ(count++, radius, power, white);
+      geometry.attributes.params.setXYZW(count++, radius, power, white, spark ? 1 : 0);
     },
     finish() {
       for (const attr of Object.values(geometry.attributes)) {
         attr.clearUpdateRanges();
-        attr.addUpdateRange(0, count * 3);
+        attr.addUpdateRange(0, count * attr.itemSize);
         attr.needsUpdate = true;
       }
       geometry.setDrawRange(0, count);
