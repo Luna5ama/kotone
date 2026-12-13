@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#060810">
+  <title>Kotone</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./player.css">
+</head>
+<body>
+  <main id="stage">
+    <canvas id="space" aria-label="3D piano"></canvas>
+    <section id="piece" class="chrome">
+      <p id="composer"></p>
+      <button id="title" data-panel="library"></button>
+      <p id="startHint" data-i="Tap the background to play" hidden></p>
+    </section>
+  </main>
+  <header class="chrome">
+    <div class="left">
+      <strong class="wordmark">Kotone</strong>
+      <i class="divider"></i>
+      <button id="libraryButton" data-panel="library" data-icon="Library" data-tip="Music library">
+        <span class="wide" data-i="Library"></span>
+      </button>
+    </div>
+    <nav>
+      <button id="performance" class="active" data-icon="AudioLines" data-tip="Performance"><span data-i="Performance"></span></button>
+      <button id="edit" data-icon="Piano" data-tip="Piano roll"><span data-i="Piano roll"></span></button>
+    </nav>
+    <div class="right">
+      <button id="instrumentButton" data-panel="instrument" data-icon="SlidersHorizontal" data-tip="Instrument">
+        <span id="instrumentName">F308</span><span id="presetName" class="wide">Concert</span>
+      </button>
+      <button data-panel="settings" data-icon="Settings2" data-tip="Settings"></button>
+    </div>
+  </header>
+  <section id="editor" hidden>
+    <div id="tools">
+      <button id="new" data-tip="New MIDI" data-icon="FilePlus2"></button>
+      <button id="import" data-tip="Open MIDI" data-icon="FolderOpen"></button>
+      <button id="export" data-tip="Export MIDI" data-icon="Download"></button>
+      <i class="divider"></i>
+      <button id="undo" data-tip="Undo" data-icon="Undo2"></button>
+      <button id="redo" data-tip="Redo" data-icon="Redo2"></button>
+      <button id="erase" data-tip="Delete selection" data-icon="Trash2"></button>
+      <i class="divider"></i>
+      <button data-tool="pencil" class="active" data-tip="Draw" data-icon="Pencil"></button>
+      <button data-tool="select" data-tip="Select" data-icon="BoxSelect"></button>
+      <button data-tool="pan" data-tip="Pan" data-icon="Hand"></button>
+      <select id="snap" data-tip="Snap">
+        <option value="4">1/4</option><option value="8">1/8</option><option selected value="16">1/16</option>
+        <option value="32">1/32</option><option value="64">1/64</option><option value="0" data-i="Free"></option>
+      </select>
+      <select id="lane" data-tip="Expression">
+        <option value="velocity" data-i="Velocity"></option><option value="sustain" data-i="Sustain"></option>
+        <option value="modulation" data-i="Modulation"></option><option value="bend" data-i="Pitch bend"></option>
+      </select>
+      <button id="zoomOut" data-tip="Zoom out" data-icon="ZoomOut"></button>
+      <button id="zoomIn" data-tip="Zoom in" data-icon="ZoomIn"></button>
+      <button data-panel="help" data-icon="CircleHelp" data-tip="Shortcuts"></button>
+    </div>
+    <canvas id="roll" tabindex="0" data-tip="Piano roll"></canvas>
+  </section>
+  <footer class="chrome">
+    <div id="controls">
+      <div class="left sound">
+        <button id="mute" data-icon="Volume2" data-tip="Mute"></button>
+        <input type="range" id="volume" min="0" max="1" step=".01" value=".78" data-tip="Volume">
+        <div id="meter"><i></i></div>
+        <button data-panel="speedPanel" id="speed" data-tip="Playback speed">1×</button>
+      </div>
+      <div id="desk">
+        <div id="transport">
+          <button id="record" data-panel="capture" data-tip="Record" data-icon="Circle"></button>
+          <button id="prev" data-icon="SkipBack" data-tip="Previous"></button>
+          <button id="play" data-icon="Play" data-tip="Play" disabled></button>
+          <button id="next" data-icon="SkipForward" data-tip="Next"></button>
+          <button id="loop" data-panel="loops" data-icon="Repeat" data-tip="Loop"></button>
+        </div>
+        <div id="strip">
+          <div class="line">
+            <canvas id="overview" width="960" height="90" aria-hidden="true"></canvas>
+            <i id="region" hidden></i>
+            <input type="range" id="seek" min="0" max="1" value="0" step="any" data-tip="Seek">
+          </div>
+          <div class="times"><span id="elapsed">0:00</span><span id="total">0:00</span></div>
+        </div>
+        <div id="position">
+          <div><small data-i="Bar"></small> <b id="bar"></b><span class="beatDot">·</span><b id="beat"></b></div>
+          <div><span id="signature"></span><span><b id="bpm"></b> BPM</span></div>
+        </div>
+      </div>
+      <div class="right">
+        <button id="live" data-panel="input" data-icon="KeyboardMusic" data-tip="Play live"></button>
+        <button id="cameraButton" data-panel="camera" data-tip="Camera" data-icon="Video"></button>
+        <button id="full" data-tip="Fullscreen" data-icon="Maximize"></button>
+      </div>
+    </div>
+    <div id="credit">MIDI © <a href="http://www.piano-midi.de/" target="_blank" rel="noopener">Bernd Krueger</a> ·
+      <a href="https://creativecommons.org/licenses/by-sa/3.0/de/" target="_blank" rel="noopener">CC BY-SA 3.0 DE</a></div>
+    <span id="recStatus" hidden>● REC</span>
+  </footer>
+  <div id="edgeProgress" aria-hidden="true"></div>
+  <aside id="panel" hidden>
+    <div class="heading"><h2 id="heading"></h2><button data-icon="X" id="close" data-tip="Close"></button></div>
+    <section id="library" data-name="Music library">
+      <div id="songs"></div>
+      <div class="actions">
+        <button id="openMidi" data-icon="FolderOpen" data-i="Open MIDI"></button>
+        <button id="saveMidi" data-icon="Download" data-i="Export MIDI"></button>
+        <button id="empty" data-icon="Plus" data-i="New MIDI"></button>
+      </div>
+      <button id="recover" data-icon="History" hidden></button>
+      <button id="share" data-icon="Link" data-i="Copy listening link"></button>
+      <a class="subtle" href="./midi/CREDITS.txt" target="_blank" data-i="MIDI credits"></a>
+    </section>
+    <section id="instrument" data-name="Instrument">
+      <div class="grid" id="instruments"></div>
+      <button id="openPack" data-icon="FolderOpen" data-i="Open .kotone"></button>
+      <p class="subtle" data-i="Use trusted instruments only. Files stay on this device."></p>
+      <div class="setting"><span data-i="Preset"></span><select id="preset"></select></div>
+      <div id="knobs"></div>
+      <div class="actions">
+        <button id="compare" data-tip="Compare A / B">A / B</button>
+        <button id="reset" data-icon="RotateCcw" data-i="Reset"></button>
+      </div>
+    </section>
+    <section id="settings" data-name="Settings">
+      <label class="setting"><span data-i="Language"></span><select id="language"><option value="en">English</option><option value="zh">中文</option></select></label>
+      <label class="setting"><span data-i="Quality"></span><select id="quality"></select></label>
+      <label class="setting"><span data-i="Reduce motion"></span><input type="checkbox" id="reduce"></label>
+      <div class="setting"><span data-i="Light color"></span><div id="colors"></div></div>
+      <button data-panel="input" data-i="Play live" data-icon="KeyboardMusic"></button>
+      <button data-panel="help" data-i="Shortcuts" data-icon="CircleHelp"></button>
+      <a class="subtle" href="./NOTICES.txt" target="_blank" data-i="Licenses &amp; credits"></a>
+    </section>
+    <section id="camera" data-name="Camera"><div id="angles" class="grid"></div><p class="subtle" data-i="Drag to orbit · Scroll to zoom"></p></section>
+    <section id="input" data-name="Play live">
+      <label class="setting"><span data-i="Stable keyboard"></span><input id="stable" type="checkbox"></label>
+      <div class="setting"><span data-i="Octave"></span><button id="octDown" data-icon="Minus" data-tip="Down"></button><output id="octave">4</output><button id="octUp" data-icon="Plus" data-tip="Up"></button></div>
+      <div class="setting"><span data-i="Velocity"></span><input type="range" id="velocity" min="1" max="127" value="88"><output id="vel">88</output></div>
+      <div id="typing"></div>
+      <p class="subtle" data-i="Z / X · Octave   Shift · Sustain"></p>
+      <button id="connect" data-icon="Cable" data-i="Connect MIDI keyboard"></button>
+      <select id="devices" hidden data-tip="MIDI device"></select>
+      <button id="panic" data-icon="OctagonX" data-i="All notes off"></button>
+    </section>
+    <section id="capture" data-name="Record">
+      <button id="recordNew" data-i="New recording" data-icon="Circle"></button>
+      <button id="overdub" data-i="Overdub" data-icon="Layers"></button>
+      <p class="subtle" data-i="Click the red button again to finish recording."></p>
+    </section>
+    <section id="loops" data-name="Playback">
+      <div id="modes" class="actions"></div>
+      <div class="actions"><button id="setA">A</button><button id="setB">B</button><button id="clearLoop" data-i="Clear"></button></div>
+      <p class="subtle" data-i="Set A and B at the current playhead."></p>
+    </section>
+    <section id="speedPanel" data-name="Playback speed">
+      <input type="range" min=".25" max="2" step=".05" value="1" id="rate" data-tip="Playback speed">
+      <div id="speeds" class="actions"></div>
+    </section>
+    <section id="help" data-name="Shortcuts"><div id="shortcuts"></div></section>
+  </aside>
+  <input type="file" id="midi" accept=".mid,.midi,audio/midi" hidden>
+  <input type="file" id="pack" accept=".kotone" hidden>
+  <div id="drop" hidden data-i="Drop .kotone or MIDI here"></div>
+  <output id="message" role="status" hidden></output>
+  <script type="module" src="./player.js"></script>
+</body>
+</html>
