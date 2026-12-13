@@ -1,6 +1,7 @@
 import midi from "midi-file";
 
 export const library = [
+  ["liz_et3_short", "La Campanella · Short", "Franz Liszt", "liz_et3"],
   ["liz_et3", "La Campanella", "Franz Liszt"],
   ["liz_rhap02", "Hungarian Rhapsody No. 2", "Franz Liszt"],
   ["mond_1", "Moonlight · I. Adagio sostenuto", "Ludwig van Beethoven"],
@@ -8,7 +9,7 @@ export const library = [
   ["mond_3", "Moonlight · III. Presto agitato", "Ludwig van Beethoven"],
   ["elise", "Für Elise", "Ludwig van Beethoven"],
   ["deb_clai", "Clair de lune", "Claude Debussy"],
-].map(([id, title, composer]) => ({ id, title, composer }));
+].map(([id, title, composer, excerptOf]) => ({ id, title, composer, excerptOf }));
 
 export const clamp = (x, low, high) => Math.min(high, Math.max(low, x));
 export const isBlack = (key) => [1, 3, 6, 8, 10].includes(key % 12);
@@ -77,10 +78,12 @@ export function writeMidi(song) {
       type: "text",
       text:
         "MIDI by Bernd Krueger http://www.piano-midi.de/ " +
-        "CC BY-SA 3.0 DE https://creativecommons.org/licenses/by-sa/3.0/de/" +
-        (song.edited ? " - edited in Kotone" : ""),
+        "CC BY-SA 3.0 DE https://creativecommons.org/licenses/by-sa/3.0/de/",
       tick: 0,
     });
+  }
+  if (song.id && song.edited && !song.events.some((e) => e.text?.includes("edited in Kotone"))) {
+    tracks[0].push({ type: "text", text: "MIDI edited in Kotone", tick: 0 });
   }
   for (const { tick, end, key, velocity, channel, track, release } of song.notes) {
     const common = { noteNumber: key, channel };

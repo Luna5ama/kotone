@@ -104,14 +104,15 @@ function sync() {
   ])
     $(id).disabled = audio.recording;
   $("credit").hidden = !song?.id;
-  $("title").textContent = song?.title || "Kotone";
+  const title = song?.id ? tr(song.title) : song?.title;
+  $("title").textContent = title || "Kotone";
   $("composer").textContent = song?.composer || rack.pack?.name || "";
-  $("title").style.fontSize = song?.title.length > 26 ? "clamp(20px, 2.8vw, 43px)" : "";
+  $("title").style.fontSize = title?.length > 26 ? "clamp(20px, 2.8vw, 43px)" : "";
   $("total").textContent = displayTime(audio.score?.duration ?? 0);
   $("play").disabled = !rack.pack || !song;
   $("undo").disabled = audio.recording || !history.length;
   $("redo").disabled = audio.recording || !future.length;
-  document.title = song ? song.title + " · Kotone" : "Kotone";
+  document.title = song ? title + " · Kotone" : "Kotone";
   wake();
 }
 
@@ -309,7 +310,7 @@ function libraryUI() {
   for (const [i, piece] of library.entries()) {
     const b = button(
       $("songs"),
-      piece.title,
+      tr(piece.title),
       () => selectSong(piece, audio.playing).catch(error),
       piece.composer,
     );

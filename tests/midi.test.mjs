@@ -12,20 +12,34 @@ import {
   writeMidi,
 } from "../src/web/midi.js";
 
-for (const [i, meta] of library.entries()) {
+const noteCounts = {
+  liz_et3_short: 931,
+  liz_et3: 4144,
+  liz_rhap02: 6760,
+  mond_1: 1144,
+  mond_2: 898,
+  mond_3: 6538,
+  elise: 1041,
+  deb_clai: 1491,
+};
+
+function load(meta) {
+  return readMidi(readFileSync(new URL("../src/web/midi/" + meta.id + ".mid", import.meta.url)), meta);
+}
+
+for (const meta of library) {
   test(meta.title + " preserves timing, tracks, note releases and copyright", () => {
-    const bytes = readFileSync(new URL("../src/web/midi/" + meta.id + ".mid", import.meta.url));
-    const original = readMidi(bytes, meta);
+    const original = load(meta);
     const score = timeline(original);
-    assert.equal(score.notes.length, [4144, 6760, 1144, 898, 6538, 1041, 1491][i]);
-    if (!i) {
+    assert.equal(score.notes.length, noteCounts[meta.id]);
+    if (meta.id === "liz_et3") {
       assert.equal(score.pedals.length, 394);
       assert.equal(score.tempos.length, 1503);
       assert.equal(score.seconds(240), 0.375);
       assert.equal(at(score.meters, 0).denominator, 8);
       assert.equal(at(score.meters, 109440).numerator, 3);
     }
-    assert.ok(score.duration > 100);
+    if (!meta.excerptOf) assert.ok(score.duration > 100);
     for (const n of score.notes) assert.equal(score.ticks(n.on), n.tick);
     const exported = readMidi(writeMidi(original), meta);
     assert.deepEqual(exported.notes, original.notes);
@@ -34,6 +48,47 @@ for (const [i, meta] of library.entries()) {
     assert.ok(exported.events.some((e) => e.text?.includes("CC BY-SA")));
   });
 }
+
+test("the opening piece joins intact phrases of La Campanella and lets the last chord decay", () => {
+  const short = load(library[0]);
+  assert.equal(short.excerptOf, "liz_et3");
+  const full = load(library.find((item) => item.id === short.excerptOf));
+  const { meters } = timeline(full);
+  const tick = (bar) => {
+    const m = at(meters, bar, "bar");
+    return m.tick + (bar - m.bar) * m.length;
+  };
+  // Running status is a byte encoding choice and changes on export.
+  const timing = (song) => song.events
+    .filter((e) => e.type === "setTempo" || controller(e))
+    .map(({ running, ...event }) => event);
+  const originalTiming = timing(full);
+  const expected = [], changes = [];
+  let offset = 0;
+  for (const [a, b] of [[1, 13], [96, 100], [134, 151]]) {
+    const from = tick(a), to = tick(b), shift = offset - from;
+    for (const note of full.notes) {
+      if (note.tick < from || note.tick >= to) continue;
+      assert.ok(note.end <= to);
+      expected.push({ ...note, tick: note.tick + shift, end: note.end + shift });
+    }
+    for (const e of originalTiming) {
+      if (e.tick >= from && e.tick < to) {
+        changes.push({ ...e, tick: e.tick + shift });
+      }
+    }
+    offset += to - from;
+  }
+  assert.deepEqual(short.notes, expected);
+  assert.deepEqual(timing(short), changes);
+  const score = timeline(short);
+  assert.ok(score.duration > 56 && score.duration < 57);
+  assert.equal(score.pedals.at(-1).value, 0);
+  assert.ok(score.duration - score.pedals.at(-1).sec > 2);
+  const edited = readMidi(writeMidi({ ...short, edited: true }), {});
+  assert.ok(edited.events.some((e) => e.text?.includes("Short edition by Kotone")));
+  assert.ok(edited.events.some((e) => e.text?.includes("edited in Kotone")));
+});
 
 test("fresh MIDI has its own expression events and no library credit", () => {
   const song = blank();

@@ -89,6 +89,7 @@ const icons = {
 
 const zh = {
   "Music library": "曲库",
+  "La Campanella · Short": "La Campanella · 短版",
   Library: "曲库",
   Performance: "演奏",
   "Piano roll": "钢琴卷帘",

@@ -133,7 +133,9 @@ def exercise(page, url):
     """)
     page.goto(url)
     page.wait_for_selector("#play:enabled")
-    assert page.inner_text("#title") == "La Campanella"
+    assert page.inner_text("#title") == "La Campanella · Short"
+    assert page.inner_text("#total") == "0:56"
+    assert page.is_visible("#credit")
     assert page.inner_text("#instrumentName") == "F308"
     assert page.locator("#space").get_attribute("data-quality") in {
         "high",
@@ -217,7 +219,8 @@ def exercise(page, url):
     page.wait_for_function("signal()===0")
     page.click("#edit")
     assert page.is_visible("#roll")
-    assert read_export(page)["count"] == 4144
+    short = read_export(page)
+    assert short["count"] == 931 and short["credit"]
     page.click("#new")
     assert not page.is_visible("#credit")
     box = page.locator("#roll").bounding_box()
@@ -269,7 +272,14 @@ def exercise(page, url):
     )
     page.click("#close")
     page.click("#libraryButton")
-    assert page.locator("#songs button").count() == 7
+    assert page.locator("#songs button").count() == 8
+    page.locator("#songs button").nth(1).click()
+    page.wait_for_function(
+        "document.querySelector('#title').textContent === 'La Campanella'"
+    )
+    assert page.inner_text("#total") == "4:13"
+    page.click("#libraryButton")
+    assert read_export(page, "#saveMidi")["count"] == 4144
     page.locator("#songs button").last.click()
     page.wait_for_function("document.title.startsWith('Clair de lune')")
     assert page.is_visible("#credit")
@@ -346,6 +356,7 @@ def exercise(page, url):
     page.reload()
     page.wait_for_selector("#play:enabled")
     assert page.locator("html").get_attribute("lang") == "zh-CN"
+    assert page.inner_text("#title") == "La Campanella · 短版"
     assert page.locator("#space").get_attribute("data-quality") == "low"
     assert page.evaluate("JSON.parse(localStorage['kotone:settings']).reduce")
     page.set_viewport_size({"width": 390, "height": 844})

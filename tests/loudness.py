@@ -23,7 +23,8 @@ def scores(folder, seconds):
     script = """
       import {readFileSync} from 'node:fs';
       import {library, readMidi, timeline} from './src/web/midi.js';
-      const tracks = library.map(meta => {
+      // Keep the full-length calibration set stable when adding listening excerpts.
+      const tracks = library.filter(meta => !meta.excerptOf).map(meta => {
         const song = readMidi(readFileSync('src/web/midi/' + meta.id + '.mid'), meta);
         const {events, duration} = timeline(song);
         return {id:meta.id, events, duration};

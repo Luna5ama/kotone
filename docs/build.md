@@ -98,4 +98,4 @@ $files = (Get-ChildItem -Path build/dist/*.kotone).FullName
 python tests/loudness.py @files --jobs 4
 ```
 
-测试宿主以 48 kHz、128 帧播放默认预设。每首内置 MIDI 完整渲染后保留两秒尾音，分别测量综合响度和真峰值。七首等权，综合响度的算术平均目标约为 −28.5 LUFS。结果写入 `build/loudness.json`。校准只改变每件乐器的固定输出增益，单首曲子的响度会随音域、速度、音长和踏板而变化。
+测试宿主以 48 kHz、128 帧播放默认预设。校准只采用七首完整 MIDI，避免重复计算《钟》的短版。每首渲染后保留两秒尾音，分别测量综合响度和真峰值。七首等权，综合响度的算术平均目标约为 −28.5 LUFS。结果写入 `build/loudness.json`。校准只改变每件乐器的固定输出增益，单首曲子的响度会随音域、速度、音长和踏板而变化。
