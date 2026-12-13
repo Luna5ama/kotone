@@ -5,6 +5,8 @@ import json
 import shutil
 import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
 from pack import pack, root
 
@@ -66,22 +68,38 @@ if __name__ == "__main__":
         help="Build UI, MIDI library and default instruments",
     )
     parser.add_argument("--out", type=Path, default=root / "build/web")
+    parser.add_argument(
+        "--release", type=Path,
+        help="Build the complete player from a Kotone release ZIP into an empty directory",
+    )
     args = parser.parse_args()
+    if args.release:
+        if args.instruments or (args.out.exists() and any(args.out.iterdir())):
+            parser.error("--release requires an empty output and no extra instruments")
+        args.player = True
     if not args.player and not args.instruments:
         parser.error("Pass instrument packages or use --player")
-    if args.player:
+    with TemporaryDirectory() as tmp:
         dist = root / "build/dist"
-        defaults = catalog(dist)
-        args.instruments = [
-            dist / (row[0] + ".kotone") for row in defaults if row
-        ] + args.instruments
+        if args.release:
+            # Never copy host files or native-only instruments to the site.
+            dist = Path(tmp)
+            with ZipFile(args.release) as archive:
+                for name, *_ in CORE + EXTRAS:
+                    filename = name + ".kotone"
+                    (dist / filename).write_bytes(archive.read("Kotone/Instruments/" + filename))
+        if args.player:
+            defaults = catalog(dist)
+            args.instruments = [
+                dist / (row[0] + ".kotone") for row in defaults if row
+            ] + args.instruments
+            for source in args.instruments:
+                if not source.is_file():
+                    parser.error(f"Build the instrument first: {source}")
+        args.out.mkdir(parents=True, exist_ok=True)
+        if args.player:
+            player(args.out, defaults)
+        for name in ("kotone.js", "processor.js"):
+            shutil.copyfile(root / "src/web" / name, args.out / name)
         for source in args.instruments:
-            if not source.is_file():
-                parser.error(f"Build the instrument first: {source}")
-    args.out.mkdir(parents=True, exist_ok=True)
-    if args.player:
-        player(args.out, defaults)
-    for name in ("kotone.js", "processor.js"):
-        shutil.copyfile(root / "src/web" / name, args.out / name)
-    for source in args.instruments:
-        export(source, args.out)
+            export(source, args.out)
