@@ -138,6 +138,11 @@ def exercise(page, url):
       })});
     """)
     page.goto(url)
+    github = page.locator("header #github")
+    github.locator("svg").wait_for()
+    assert github.get_attribute("href") == "https://github.com/Luna5ama/kotone"
+    assert github.get_attribute("target") == "_blank"
+    assert github.get_attribute("aria-label")
     page.wait_for_selector("#play:enabled")
     assert page.inner_text("#title") == "La Campanella · Short"
     assert page.inner_text("#total") == "1:47"
@@ -378,7 +383,7 @@ def exercise(page, url):
     assert page.evaluate("JSON.parse(localStorage['kotone:settings']).reduce")
     page.set_viewport_size({"width": 390, "height": 844})
     page.wait_for_timeout(250)
-    assert page.evaluate("""() => ['#desk', '#seek', '#credit'].every(id => {
+    assert page.evaluate("""() => ['#desk', '#seek', '#credit', '#github'].every(id => {
         const box = document.querySelector(id).getBoundingClientRect();
         return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
     })""")

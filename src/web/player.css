@@ -23,10 +23,10 @@ button, select, input, output { font: inherit; }
 button, a, input, select { touch-action: manipulation; }
 button, select, a { color: inherit; }
 select, button, input { cursor: pointer; }
-button { display: inline-flex; align-items: center; justify-content: center; gap: 9px; white-space: nowrap;
+button, #github { display: inline-flex; align-items: center; justify-content: center; gap: 9px; white-space: nowrap;
   background: transparent; border: 1px solid transparent; border-radius: 9px; font-weight: 500;
   padding: 9px; min-height: 38px; color: #ccd3e4; transition: background .18s, color .18s, border-color .18s; }
-button:hover:not(:disabled) { background-color: var(--hover); color: white; }
+button:hover:not(:disabled), #github:hover { background-color: var(--hover); color: white; }
 button:disabled { opacity: .38; cursor: default; }
 button.active, button[aria-expanded=true] { color: var(--accent); background: #97b6ff19; }
 button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
@@ -202,7 +202,7 @@ h2 { font-size: 17px; letter-spacing: -.02em; margin: 0; font-weight: 600; }
   header .left, header .right { gap: 1px; }
   nav button span { display: none; }
   nav button { min-height: 30px; padding: 6px 12px; }
-  header button, #controls button { padding: 7px; gap: 5px; }
+  header button, #github, #controls button { padding: 7px; gap: 5px; }
   #instrumentName { font-size: 12px; }
   #piece { top: 19%; }
   #title { font-size: clamp(24px,7vw,35px); max-width: 92%; }
@@ -251,6 +251,10 @@ h2 { font-size: 17px; letter-spacing: -.02em; margin: 0; font-weight: 600; }
   #controls { grid-template-columns: 1fr 1fr; row-gap: 0; }
   #desk { grid-column: 1 / -1; }
   #panel.bottom { bottom: 125px; max-height: calc(100% - 135px); }
+}
+@media(max-width:440px) {
+  header { grid-template-columns: 1fr auto minmax(107px, 1fr); }
+  nav button { padding-inline: 8px; }
 }
 @media(max-width:370px) { #instrumentName, #meter { display: none; } }
 @media(prefers-reduced-motion:reduce) { * { transition: none !important; } }
