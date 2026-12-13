@@ -116,6 +116,12 @@ def exercise(page, url):
     page.set_default_timeout(10000)
     # Observe the actual signal before --mute-audio. Only the external MIDI port is simulated.
     page.add_init_script("""
+      const gain = AudioContext.prototype.createGain;
+      AudioContext.prototype.createGain = function() {
+        const node = gain.call(this);
+        window.masterGain = node.gain;
+        return node;
+      };
       const create = AudioContext.prototype.createAnalyser;
       AudioContext.prototype.createAnalyser = function(...args) {
         const meter = create.apply(this,args);
@@ -135,6 +141,7 @@ def exercise(page, url):
     page.wait_for_selector("#play:enabled")
     assert page.inner_text("#title") == "La Campanella · Short"
     assert page.inner_text("#total") == "1:47"
+    assert page.input_value("#volume") == "0.44"
     assert page.is_visible("#credit")
     assert page.inner_text("#instrumentName") == "F308"
     assert page.locator("#space").get_attribute("data-quality") in {
@@ -158,6 +165,7 @@ def exercise(page, url):
     page.mouse.move(640, 555)
     page.mouse.down()
     page.wait_for_function("window.signal && window.signal()>0.00001")
+    assert abs(page.evaluate("masterGain.value") - 0.44) < 1e-5
     page.mouse.up()
     page.click("#play")
     page.wait_for_function("window.signal && window.signal()>0.00001")
@@ -211,6 +219,11 @@ def exercise(page, url):
     page.wait_for_function("signal()<1e-6")
     page.click("#mute")
     page.wait_for_function("signal()>1e-5")
+    # A deliberate return to the former default must survive reload.
+    page.locator("#volume").evaluate(
+        "v => {v.value = 0.78; v.dispatchEvent(new Event('input'))}"
+    )
+    page.wait_for_function("Math.abs(masterGain.value - 0.78) < 1e-4")
     page.click("#speed")
     page.locator("#speeds button").nth(3).click()
     assert page.inner_text("#speed").startswith("1.25")
@@ -356,6 +369,7 @@ def exercise(page, url):
     page.reload()
     page.wait_for_selector("#play:enabled")
     assert page.locator("html").get_attribute("lang") == "zh-CN"
+    assert page.input_value("#volume") == "0.78"
     assert page.inner_text("#title") == "La Campanella · 短版"
     assert page.locator("#space").get_attribute("data-quality") == "low"
     assert page.evaluate("JSON.parse(localStorage['kotone:settings']).reduce")

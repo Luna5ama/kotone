@@ -160,7 +160,12 @@ function settings() {
 }
 
 function volume() {
-  range($("volume"), prefs.volume);
+  const fader = $("volume");
+  range(fader, prefs.volume);
+  const db = prefs.volume ? (20 * Math.log10(prefs.volume)).toFixed(1) : "−∞";
+  const level = Math.round(prefs.volume * 100) + "% · " + db + " dB";
+  fader.title = tr("Volume") + " · " + level;
+  fader.setAttribute("aria-valuetext", level);
   audio.setVolume(prefs.volume, prefs.muted);
   icon($("mute"), prefs.muted || !prefs.volume ? "VolumeX" : "Volume2", prefs.muted ? "Unmute" : "Mute");
   put("settings", prefs);
@@ -447,6 +452,7 @@ function bind() {
   });
   $("volume").oninput = (e) => {
     prefs.volume = +e.target.value;
+    prefs.volumeSet = true;
     prefs.muted = false;
     volume();
   };

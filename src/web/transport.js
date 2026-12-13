@@ -11,7 +11,7 @@ export class Transport {
   held = new Map();
   expression = { sustain: 0, modulation: 0, bend: 0 };
   levels = { peak: 0, bass: 0, high: 0 };
-  volume = 0.78;
+  volume = 1;
   muted = false;
   request = 0;
 
@@ -51,7 +51,7 @@ export class Transport {
       this.wave = new Float32Array(this.analyser.fftSize);
       this.bins = new Uint8Array(this.analyser.frequencyBinCount);
       this.master.connect(this.analyser).connect(context.destination);
-      this.setVolume(this.volume, this.muted);
+      this.master.gain.value = this.muted ? 0 : this.volume;
     }
     if (this.context.state !== "running") await this.context.resume();
   }

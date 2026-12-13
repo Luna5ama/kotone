@@ -276,16 +276,20 @@ export function put(key, value) {
   }
 }
 
+const savedSettings = get("settings", {});
+// Older builds saved 78% even when the visitor never touched the fader.
+if (savedSettings.volume === 0.78 && !savedSettings.volumeSet) delete savedSettings.volume;
+
 export const prefs = {
   language: "en",
   quality: "auto",
   reduce: matchMedia("(prefers-reduced-motion: reduce)").matches,
   camera: "cinema",
   color: "#486dff",
-  volume: 0.78,
+  volume: Number($("volume").defaultValue),
   muted: false,
   stable: false,
-  ...get("settings", {}),
+  ...savedSettings,
 };
 export const tr = (key) => (prefs.language === "zh" ? (zh[key] ?? key) : key);
 
