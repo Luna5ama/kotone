@@ -111,9 +111,11 @@ def late_loss(reference, model, adjustment):
     return np.clip(loss, -0.105, 0.25)
 
 
-def calibrate(fit, reference, extra, output, instrument, vst, mechanics=None):
+def calibrate(
+    fit, reference, extra, output, instrument, vst, mechanics=None, *, dry=False
+):
     output.mkdir(parents=True, exist_ok=True)
-    plugin = make(instrument, vst=vst)
+    plugin = make(instrument, vst=vst, overrides={"board": 0.0} if dry else None)
     damp = measure(mechanics) if mechanics is not None else None
     for k in range(21, 109):
         data = dict(np.load(fit / f"key-{k}.npz"))
@@ -153,6 +155,11 @@ if __name__ == "__main__":
     parser.add_argument("--fit", type=Path, default=ROOT / "build/f308")
     parser.add_argument("--out", type=Path, default=ROOT / "build/f308-corrected")
     parser.add_argument("--vst", type=Path, default=VST)
+    parser.add_argument(
+        "--dry",
+        action="store_true",
+        help="Disable the model room for close-mic calibration",
+    )
     args = parser.parse_args()
     calibrate(
         args.fit,
@@ -162,4 +169,5 @@ if __name__ == "__main__":
         args.instrument,
         args.vst,
         args.mechanics,
+        dry=args.dry,
     )

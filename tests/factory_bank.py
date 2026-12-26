@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from factory import LEGACY, LEVELS, STUDIO, prepare
+from factory import F308_ROOM, F308_VARIANTS, LEGACY, LEVELS, STUDIO, prepare
 
 
 def check(path, folder):
@@ -29,7 +29,20 @@ def check(path, folder):
         assert data["formatVersion"] == 1 and default[gain] == level
     else:
         assert data["formatVersion"] == 2 and bank["classic"][gain] == level
-        assert default.items() >= STUDIO[name].items(), name
+        studio = STUDIO[name]
+        if name == "F308 Model" and "perspective" not in default:
+            studio = F308_ROOM
+        if name == "F308 Model" and "perspective" in default:
+            assert list(bank) == ["0", "1", "2", "3", "classic"]
+            assert len(data["modules"]) == 1
+            assert all(p["structure"] == "f308" for p in data["presets"])
+            for slot, values in F308_VARIANTS.items():
+                assert bank[slot] == default | values, slot
+                assert bank[slot]["board"] == 0
+                assert bank[slot]["stretch"] == default["stretch"]
+                assert bank[slot]["unison"] == default["unison"]
+                assert bank[slot]["clarity"] > 0 and bank[slot]["axial"] > 0
+        assert default.items() >= studio.items(), name
         if "ensemble" in STUDIO[name]:
             assert [c["id"] for c in controls[-2:]] == ["harmonics", "ensemble"]
             assert bank["classic"]["harmonics"] == bank["classic"]["ensemble"] == 0

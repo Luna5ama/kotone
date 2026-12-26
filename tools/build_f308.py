@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 from f308_board import BOARD
+from f308_coupling import LAST_KEY, WIDTH
 from factory import calibrate
 from pack import cpp_module, pack, root
 
@@ -161,8 +162,91 @@ def bank():
     return controls, presets
 
 
+def direct_controls():
+    return [
+        control(
+            "partials",
+            "Inner partials",
+            "近场琴弦的中低阶分音。调高可增加琴音厚度，下一次击弦生效。",
+            -5,
+            5,
+            0,
+            "dB",
+        ),
+        control(
+            "wood",
+            "Rim and plate",
+            "近场琴框与板体的短共振。由琴槌和随后同一根弦的振动共同驱动。",
+            0,
+            2,
+            0,
+        ),
+        control(
+            "crown",
+            "Felt surface",
+            "近场槌毡表层的压力宽度。调高可磨柔音头，零为瞬时表层冲击。",
+            0,
+            2,
+            0,
+        ),
+        control(
+            "forte",
+            "Forte softness",
+            "近场强奏的缓冲。只在较重的击键中减轻高阶分音的前沿，保留基音。",
+            0,
+            2,
+            0,
+        ),
+        control(
+            "perspective",
+            "Perspective",
+            "相对于琴盖辐射轴的拾音方向。右端明亮，向左逐渐柔和。下一次击弦生效。",
+            0,
+            1,
+            0,
+        ),
+        control(
+            "axial",
+            "Axial coupling",
+            "近场低音弦的纵向耦合。由成对弦振激发的和频跟随两者一起制音。",
+            0,
+            1.6,
+            0,
+        ),
+        control(
+            "clarity",
+            "Brilliance",
+            "近场高阶分音的清亮度。主要改变落槌后几十毫秒的光泽，随后逐渐收回。",
+            -1,
+            2,
+            0,
+        ),
+        control(
+            "fourth",
+            "Fourth pedal",
+            "近场短槌程踏板。降低下一次击弦的力度和行程，保留原来力度层的分音比例。",
+            0,
+            1,
+            0,
+        ),
+    ]
+
+
 def floats(x):
     return ",".join(f"{v:.8e}f" for v in x)
+
+
+def regulation(levels):
+    from scipy.ndimage import gaussian_filter1d
+
+    # Retain the measured bass-to-treble slope. Share large single-key
+    # steps between the neighbours, smoothly across velocities.
+    x = np.mean(levels.astype(float), axis=0)
+    smooth = gaussian_filter1d(x, 0.97, axis=0, mode="nearest")
+    center = gaussian_filter1d(x, 2.4, axis=0, mode="nearest")
+    offset = 0.54 * (smooth - x) + 0.17 * (center - x)
+    offset = gaussian_filter1d(offset, 1.8, axis=1)
+    return 1.9 * np.tanh(offset / 1.9)
 
 
 def even_touch(levels):
@@ -175,13 +259,19 @@ def even_touch(levels):
     """
     from scipy.optimize import LinearConstraint, minimize
 
-    if levels.shape != (127,) or not np.all(np.isfinite(levels)):
-        raise ValueError("Expected 127 measured strike levels per key")
-    steps = np.diff(levels.astype(float))
-    n = len(levels)
+    levels = np.atleast_2d(levels)
+    if levels.ndim != 2 or levels.shape[1] != 127 or not np.all(np.isfinite(levels)):
+        raise ValueError("Expected 127 measured strike levels per key and rate")
+    steps = np.diff(levels.astype(float), axis=1)
+    n = levels.shape[1]
     v = np.arange(1, n)
-    lower = np.where(v < 4, 0.026, 0.055) - steps
-    upper = np.interp(v, [4, 15, 32, 54, 127], [2.1, 2.1, 1.4, 1.0, 0.92]) - steps
+    # One correction curve must satisfy all measured sample rates.
+    lower = np.where(v < 4, 0.026, 0.055) - steps.min(axis=0)
+    upper = np.interp(v, [4, 15, 32, 54, 127], [2.1, 2.1, 1.4, 1.0, 0.92]) - steps.max(
+        axis=0
+    )
+    if np.any(lower > upper):
+        raise ValueError("Incompatible velocity increments across sample rates")
     if lower.max() <= 0 and upper.min() >= 0:
         return np.zeros(n)
     change = np.diff(np.eye(n), axis=0)
@@ -200,7 +290,9 @@ def even_touch(levels):
     return solution.x * (np.log(10) / 20)
 
 
-def header(path, folder, scan=None):
+def header(path, folder, scan=None, *, direct=False):
+    pressures = []
+    pairs = []
     meta = []
     drives = []
     adjustments = []
@@ -214,6 +306,10 @@ def header(path, folder, scan=None):
         for key in range(21, 109):
             with np.load(folder / f"key-{key}.npz") as a:
                 modes = a["modes"]
+                if direct:
+                    pressures.append(a["pressure"])
+                    if key <= LAST_KEY:
+                        pairs.append(a["pairs"])
                 b = float(a["stiffness"])
                 action = a["board"]
                 pitches.append(a["pitch"])
@@ -241,7 +337,13 @@ def header(path, folder, scan=None):
                     print("static constexpr Mode poles[] = {", file=stream)
                 if not np.array_equal(velocities, a["vel"]):
                     raise ValueError("All keys must have the same velocity knots")
-            if not np.isfinite(modes).all() or len(modes) == 0 or len(modes) > 216:
+            if (
+                not np.isfinite(modes).all()
+                or len(modes) == 0
+                or len(modes) > 216
+                or np.any(modes[:, 2] <= 0)
+                or np.any(modes[:, 7:] <= 0)
+            ):
                 raise ValueError(f"Bad modes for {key}")
             center = BOARD[:, 0]
             weight = np.where(
@@ -311,9 +413,15 @@ def header(path, folder, scan=None):
         if scan is not None:
             with np.load(scan) as data:
                 levels = data["levels"]
-            if levels.shape != (88, 127):
+            if levels.ndim == 2:
+                levels = levels[None, :, :]
+            if levels.ndim != 3 or levels.shape[1:] != (88, 127):
                 raise ValueError("Invalid velocity sweep")
-            trims = np.array([even_touch(row) for row in levels])
+            if direct:
+                shift = regulation(levels)
+                levels = levels + shift
+                trims = shift * (np.log(10) / 20)
+            trims += np.array([even_touch(row) for row in levels.swapaxes(0, 1)])
             print("Maximum touch correction (dB)", np.max(abs(trims)) * 20 / np.log(10))
         print("static constexpr float touchTrim[88][127] = {", file=stream)
         for row in trims:
@@ -333,6 +441,43 @@ def header(path, folder, scan=None):
                 "{" + ",".join("{" + floats(v) + "}" for v in rows) + "},", file=stream
             )
         print("};", file=stream)
+        if direct:
+            print("static constexpr float pressureAtKey[88][Levels] = {", file=stream)
+            for value in pressures:
+                if value.shape != velocities.shape or not np.isfinite(value).all():
+                    raise ValueError("Invalid calibrated hammer pressure")
+                print("{" + floats(value) + "},", file=stream)
+            print("};", file=stream)
+            print(f"constexpr int LastWound = {len(pairs) + 20};", file=stream)
+            print(
+                "struct Pair { int order; float split, loss, phase, angle, pan, level[Levels]; };",
+                file=stream,
+            )
+            print(
+                f"static constexpr Pair pairs[LastWound - 20][{WIDTH}] = {{",
+                file=stream,
+            )
+            for key in pairs:
+                if (
+                    key.shape != (WIDTH, 6 + len(velocities))
+                    or not np.isfinite(key).all()
+                    or np.any((key[:, 0] != 0) & ((key[:, 0] < 2) | (key[:, 2] <= 0)))
+                ):
+                    raise ValueError("Invalid sum-mode measurements")
+                print("{", file=stream)
+                for row in key:
+                    print(
+                        "{"
+                        + str(int(row[0]))
+                        + ","
+                        + floats(row[1:6])
+                        + ",{"
+                        + floats(row[6:])
+                        + "}},",
+                        file=stream,
+                    )
+                print("},", file=stream)
+            print("};", file=stream)
     print(offset, "poles", len(velocities), "velocity knots")
 
 
@@ -342,15 +487,30 @@ def build(folder, output, scan=None, wasm_only=False, reference_level=False):
     return package(output, wasm_only, reference_level)
 
 
-def package(output, wasm_only=False, reference_level=False):
+def package(output, wasm_only=False, reference_level=False, *, direct=False):
+    flags = ["-I" + str(output)]
+    if direct:
+        if reference_level:
+            raise ValueError("Fit each microphone at reference level before combining")
+        flags.append("-DF308_DIRECT")
     module = cpp_module(
         root / "instruments/piano/f308.cpp",
         output,
         "f308",
-        ["-I" + str(output)],
+        flags,
         native=False if wasm_only else None,
     )
     controls, presets = bank()
+    if direct:
+        controls[4] = controls[4] | {
+            "name": "Room return",
+            "description": "额外房间反射。五个预设都默认关闭，琴弦和板体仍会发声。",
+        }
+        extra = direct_controls()
+        controls.extend(extra)
+        presets = [
+            (name, values + [c["default"] for c in extra]) for name, values in presets
+        ]
     manifest = {
         "formatVersion": 2,
         "instrumentId": "dev.luna5ama.piano",
@@ -389,16 +549,28 @@ if __name__ == "__main__":
         "--scan", type=Path, help="Velocities measured by tests/f308_scan.py"
     )
     parser.add_argument(
-        "--reuse-header", action="store_true", help="Use existing F308Modes.h in --out"
+        "--reuse-header",
+        action="store_true",
+        help="Use the existing calibration header in --out",
     )
     parser.add_argument("--wasm-only", action="store_true")
+    parser.add_argument(
+        "--direct",
+        action="store_true",
+        help="Use the combined dry microphone fit and the five performance presets",
+    )
     parser.add_argument(
         "--reference-level",
         action="store_true",
         help="Keep untrimmed levels for fitting",
     )
     args = parser.parse_args()
-    if args.reuse_header:
+    if args.direct:
+        args.out.mkdir(parents=True, exist_ok=True)
+        if not args.reuse_header:
+            header(args.out / "F308Direct.h", args.fit, args.scan, direct=True)
+        package(args.out, args.wasm_only, args.reference_level, direct=True)
+    elif args.reuse_header:
         package(args.out, args.wasm_only, args.reference_level)
     else:
         build(args.fit, args.out, args.scan, args.wasm_only, args.reference_level)

@@ -67,6 +67,15 @@ def check_presets(path, vst, pack):
             all(not np.array_equal(original, x) for x in shots.values()),
             "Duplicate preset",
         )
+        if "fourth" in preset["values"]:
+            # Enter each slot with Concert's panel values. Preset index must
+            # never secretly change the strings or load another instrument.
+            defaults = pack["presets"][0]["values"]
+            reference = render(make(path, idx, defaults, vst), test)
+            require(
+                np.array_equal(reference, shots.get("Concert", original)),
+                f"Preset {name} uses a different model",
+            )
         shots[name] = original
         output[name] = {"onset_ms": onset(original, SR), "level_db": loudness(original)}
     require(
@@ -157,6 +166,120 @@ def controls(make_with, p, pack):
         "soft_change_db": loudness(soft) - loudness(normal),
         "last_second_db": residual,
     }
+
+
+def close_controls(make_with, p, pack):
+    """Check strike-only voicing, room separation and pedal independence."""
+    values = pack["presets"][0]["values"]
+    require(values["board"] == 0 and values["perspective"] == 1, "Wet Concert")
+    require(
+        [p["id"] for p in pack["presets"]] == ["0", "1", "2", "3", "classic"],
+        "Factory slots changed",
+    )
+    require(
+        all(p["values"]["board"] == 0 for p in pack["presets"]),
+        "Wet factory preset",
+    )
+
+    def shot(host, key=60, velocity=86):
+        return render(host, single(key, velocity, duration=1.34, held=0.56))
+
+    def treble(x, a, b):
+        y = segment(x, a, b)
+        w = np.hanning(y.shape[1])
+        spectrum = abs(np.fft.rfft(y * w)) ** 2
+        hz = np.fft.rfftfreq(len(w), 1 / SR)
+        return float(10 * np.log10(spectrum[:, (hz >= 2500) & (hz < 8500)].sum()))
+
+    direct = shot(p)
+    # Perspective shapes radiation continuously. The centre used to be
+    # a hard switch between two incompatible banks.
+    before = shot(make_with(perspective=0.499))
+    after = shot(make_with(perspective=0.501))
+    jump = loudness(after - before) - loudness(direct)
+    require(jump < -55, "Perspective switches instruments")
+    off_axis = shot(make_with(perspective=0))
+    tilt = treble(direct, 0.07, 0.21) - treble(off_axis, 0.07, 0.21)
+    require(1.0 < tilt < 6.5, "Directional radiation out of range")
+    room = shot(make_with(board=0.45))
+    tail = loudness(segment(direct, 1.01, 1.21))
+    decay = tail - loudness(segment(direct, 0.47, 0.55))
+    returned = loudness(segment(room, 1.01, 1.21)) - tail
+    require(decay < -35 and returned > 6, "Room and damper tails not separated")
+    require(np.array_equal(direct[:, :480], room[:, :480]), "Premature room return")
+
+    shorter = shot(make_with(fourth=1))
+    level = loudness(segment(shorter, 0.03, 0.18)) - loudness(
+        segment(direct, 0.03, 0.18)
+    )
+    colour = treble(shorter, 0.03, 0.18) - treble(direct, 0.03, 0.18) - level
+    require(-6.5 < level < -3.5 and abs(colour) < 1, "Fourth pedal changed the voicing")
+    require(
+        onset(shorter, SR) < onset(direct, SR), "Fourth pedal did not shorten travel"
+    )
+
+    uncoupled = make_with(axial=0)
+    require(np.array_equal(direct, shot(uncoupled)), "Bass coupling spilled into tenor")
+    low = shot(p, 33, 120)
+    line = segment(low - shot(uncoupled, 33, 120), 0.08, 0.51)
+    axial = loudness(line) - loudness(segment(low, 0.08, 0.51))
+    require(-40 < axial < -12, "Low string pair excitation missing or excessive")
+
+    exposed = make_with(forte=0)
+    require(
+        np.array_equal(shot(p, 64, 52), shot(exposed, 64, 52)), "Forte changed piano"
+    )
+    attack = treble(shot(p, 64, 121), 0.005, 0.027) - treble(
+        shot(exposed, 64, 121), 0.005, 0.027
+    )
+    require(attack < -0.25, "Forte control did not cushion a hard strike")
+    subdued = shot(make_with(clarity=0))
+    gloss = treble(direct, 0.005, 0.027) - treble(subdued, 0.005, 0.027)
+    steady = treble(direct, 0.11, 0.21) - treble(subdued, 0.11, 0.21)
+    require(gloss > steady + 0.5, "Brilliance must favour the attack")
+    return {
+        "perspective_jump_db": jump,
+        "perspective_tilt_db": tilt,
+        "release_db": decay,
+        "room_change_db": returned,
+        "fourth_db": level,
+        "fourth_colour_db": colour,
+        "axial_db": axial,
+        "forte_db": attack,
+        "brilliance_db": [gloss, steady],
+    }
+
+
+def repedal(host, vst, root, make_with):
+    """A tiny difference in pedal travel must not flip a settled latch."""
+    state = root / "partial.state"
+    prepare(state, make_with(half=0.64))
+    changes = []
+    for key in (32, 48, 67, 81):
+        caught = []
+        for cc in (22, 23):
+            events = []
+            music.pedal(events, 0, cc)
+            music.note(events, 0.02, key, 90, 0.36)
+            music.pedal(events, 0.396, 127)
+            x = run(
+                host,
+                vst,
+                state,
+                root / "repedal.f32",
+                (music.sort(events), 1.2),
+                SR,
+                128,
+                1,
+            )[1]
+            caught.append(
+                loudness(segment(x, 0.89, 1.118)) - loudness(segment(x, 0.29, 0.38))
+            )
+        changes.append(caught[1] - caught[0])
+    require(
+        max(map(abs, changes)) < 1, "Partial pedal introduced a discontinuous catch"
+    )
+    return {"cc22_23_db": changes}
 
 
 def grid_score(sr):
@@ -270,7 +393,12 @@ def main(args):
     record("presets", check_presets(args.instrument, args.vst, pack))
     record("sympathetic", sympathetic(with_knobs))
     record("controls", controls(with_knobs, p, pack))
+    near = "fourth" in pack["presets"][0]["values"]
+    if near:
+        record("close", close_controls(with_knobs, p, pack))
     if args.native:
+        if near:
+            record("repedal", repedal(args.native, args.vst, args.out, with_knobs))
         initial_trim = pack["presets"][0]["values"]["trim"]
         record("native", native_tests(args.native, args.vst, args.out, p, initial_trim))
     if not args.quick:

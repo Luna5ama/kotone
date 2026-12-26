@@ -1,21 +1,209 @@
 // F308: reduced-order stiff strings, bridge modes and two-channel radiation.
 // The generated constants are pole and excitation parameters. No audio buffers
 // are read from disk, and the complete state lives in Kotone's zeroed arena.
-#include "F308Modes.h"
 #include <cmath>
+
+// Each build contains just one set of strings. The unvoiced measurement
+// probe has 16 controls. Every performance preset uses the same close fit.
+#ifdef F308_DIRECT
+#include "F308Direct.h"
+constexpr bool Direct = true;
+#else
+#include "F308Modes.h"
+constexpr bool Direct = false;
+#endif
 
 namespace {
 constexpr float Tau = 6.28318530718f;
-constexpr int Voices = 96, Lanes = 8, Groups = 216 / Lanes, Block = 32,
+constexpr int Voices = 96, Lanes = 8, Groups = 216 / Lanes, Block = 64,
               MaxContact = 384;
 using Vec = float __attribute__((ext_vector_type(4)));
 // LLVM lowers this group to the available vector width on the target.
 using Modes = float __attribute__((ext_vector_type(Lanes)));
 struct Group {
-  Modes x, y, c, s, l, ql, r, qr, drive;
+  Modes x, y, c, s, l, ql, r, qr, drive, prompt, contact;
   int expires;
 };
+static inline float sum(Vec v) { return (v[0] + v[1]) + (v[2] + v[3]); }
+// Early flex of the rim and plate. Contact and the outgoing string share
+// these modes. Their radiation never returns to the string or to another key.
+struct Rim {
+  struct Row {
+    Modes x, y, c, s, impact, load, side;
+  } row[3];
+  int left, fade;
+  float contact, step, follow, fall;
+
+  void start(int key, float sr, float velocity, float pressure, float depth) {
+    left = 0;
+    if (depth <= 0)
+      return;
+    float position = (key - 21) / 87.f;
+    float body = fminf(1.f, fmaxf(.30f, (key - 24.f) / 23.f)) *
+                 fminf(1.f, fmaxf(.23f, (104.f - key) / 14.f));
+    float treble = fminf(1.f, fmaxf(0.f, (key - 66) / 23.f));
+    left = int(.142f * sr);
+    fade = int(.029f * sr);
+    contact = 0;
+    step = 1 - expf(-1 / (sr * (.000255f - .000104f * velocity)));
+    follow = 1;
+    fall = expf(-1 / (sr * .029f));
+    constexpr float modes[3][8] = {
+        {94, 126, 149, 194, 236, 284, 352, 402},
+        {453, 521, 597, 667, 755, 828, 941, 1011},
+        {1137, 1231, 1396, 1532, 1790, 1983, 2198, 2480}};
+    float weight[] = {.29f * (1 - .26f * treble),
+                      .34f * (.82f + .35f * velocity),
+                      .135f * (.34f + .96f * velocity + .76f * treble)};
+    for (int r = 0; r < 3; ++r) {
+      auto &a = row[r];
+      a.x = a.y = Modes(0);
+      for (int i = 0; i < 8; ++i) {
+        int n = i + 8 * r;
+        float phase = 1.713f * n + .37f;
+        float shape =
+            cosf(Tau * position * (.5f + .5f * ((n * 7) % 17)) + phase);
+        float hz = modes[r][i] * (1 + .011f * shape);
+        float angle = Tau * hz / sr;
+        float loss = (39 + .020f * hz) * (1 + .13f * cosf(phase));
+        float radius = expf(-loss / sr);
+        a.c[i] = radius * cosf(angle);
+        a.s[i] = radius * sinf(angle);
+        a.impact[i] = shape * weight[r] * pressure * depth * body;
+        a.load[i] = (1 - radius) * depth * body * (.16f + .70f * shape * shape);
+        a.side[i] = .30f * sinf(phase) + .26f * (position - .5f);
+      }
+    }
+  }
+  void ring(float force, float motion, float &l, float &r) {
+    if (left <= 0)
+      return;
+    if (force > 0 || contact > 1.e-17f)
+      contact += step * (force - contact);
+    else
+      contact = 0;
+    float drive = follow * motion;
+    follow *= fall;
+    Modes mid = 0, side = 0;
+    for (auto &a : row) {
+      Modes x = a.x + contact * a.impact + drive * a.load;
+      a.x = a.c * x - a.s * a.y;
+      a.y = a.c * a.y + a.s * x;
+      mid += a.y;
+      side += a.x * a.side;
+    }
+    float envelope = left < fade ? float(left) / fade : 1.f;
+    float m = envelope * sum(mid.lo + mid.hi);
+    float s = envelope * sum(side.lo + side.hi);
+    l += m - s;
+    r += m + s;
+    --left;
+  }
+};
+
+#ifdef F308_DIRECT
+// A small set of measured combination tones in wound strings. The product
+// of two transverse coordinates excites axial motion at the sum frequency.
+// During contact the parents see the actual pressure. After escapement the
+// product propagates with their combined rotation and loss.
+struct Extension {
+  static_assert(sizeof(::pairs[0]) / sizeof(::pairs[0][0]) == Lanes);
+  Modes x, y, u, v, a, b, c, d, left, qLeft, right, qRight;
+  int lifetime;
+
+  void start(const Key &k, int key, float rate, float tensionRatio,
+             float stiffness, float unison, float decay, float reference,
+             int hi, float fraction, float sigma, float dTime) {
+    lifetime = 0;
+    if (reference <= 0 || key > ::LastWound)
+      return;
+    x = y = u = v = Modes(0);
+    const auto &pairs = ::pairs[key - 21];
+    float rigid = k.b * stiffness;
+    auto partial = [&](float n) {
+      return k.f0 * n * sqrtf((1 + rigid * n * n) / (1 + rigid));
+    };
+    for (int j = 0; j < Lanes; ++j) {
+      const auto &m = pairs[j];
+      int i = m.order / 2;
+      float delta = .5f * unison * m.split;
+      float one = tensionRatio * (partial(i) + delta);
+      float two = tensionRatio * (partial(m.order - i) + delta);
+      if (!i || one + two >= .42f * rate) {
+        a[j] = b[j] = c[j] = d[j] = 0;
+        left[j] = qLeft[j] = right[j] = qRight[j] = 0;
+        continue;
+      }
+      float radius = expf(-.5f * m.loss / (rate * decay));
+      a[j] = radius * cosf(Tau * one / rate);
+      b[j] = radius * sinf(Tau * one / rate);
+      c[j] = radius * cosf(Tau * two / rate);
+      d[j] = radius * sinf(Tau * two / rate);
+      float gain = m.level[hi - 1] + fraction * (m.level[hi] - m.level[hi - 1]);
+      float phase = m.phase + Tau * (one + two) * dTime;
+      float w = .5f * Tau * (one + two) * sigma;
+      float pressure = .52f + .48f * expf(-.5f * w * w);
+      float strength =
+          reference * expf(.115129255f * gain) / (pressure * pressure);
+      float pan = expf(.057564627f * m.pan);
+      float l = strength / pan, r = strength * pan;
+      left[j] = l * cosf(phase + m.angle);
+      qLeft[j] = -l * sinf(phase + m.angle);
+      right[j] = r * cosf(phase - m.angle);
+      qRight[j] = -r * sinf(phase - m.angle);
+      int end = int(rate * decay * fminf(12, 13 / m.loss));
+      lifetime = end > lifetime ? end : lifetime;
+    }
+  }
+
+  void move(int start, int frames, int age, int contacts, const float *force,
+            const float *work, Modes *l, Modes *r) {
+    if (age >= lifetime)
+      return;
+    int i = start;
+    for (; i < frames && age < contacts; ++i, ++age) {
+      x += force[age];
+      u += force[age];
+      Modes real = x * u - y * v, imag = x * v + y * u;
+      l[i] += real * left + imag * qLeft;
+      r[i] += real * right + imag * qRight;
+      if (age + 1 == contacts) {
+        Modes na = a * c - b * d;
+        b = a * d + b * c;
+        a = na;
+        x = real;
+        y = imag;
+      } else {
+        Modes next = u * c - v * d;
+        v = u * d + v * c;
+        u = next;
+      }
+      Modes nx = x * a - y * b;
+      y = x * b + y * a;
+      x = nx;
+    }
+    // The extra absorption is necessary because both parent motions stop
+    // under the same damper. The first factor is already in the voice gain.
+    for (; i < frames && age < lifetime; ++i, ++age) {
+      l[i] += x * left + y * qLeft;
+      r[i] += x * right + y * qRight;
+      Modes nx = x * a - y * b;
+      y = (x * b + y * a) * (1 - work[i]);
+      x = nx * (1 - work[i]);
+    }
+    auto live = __builtin_elementwise_abs(x) + __builtin_elementwise_abs(y) >
+                Modes(1.e-18f);
+    x = live ? x : Modes(0);
+    y = live ? y : Modes(0);
+  }
+};
+#endif
+
 struct Voice {
+#ifdef F308_DIRECT
+  Extension extension;
+#endif
+  Rim rim;
   Group groups[Groups];
   float force[MaxContact];
   Vec bodyDrive[Bands / 4];
@@ -27,6 +215,8 @@ struct Voice {
   float gain, rise, growth, damper, lastL, lastR;
   float decayA, decayB, decayC, contactTone, contactDecay;
   float damping[3];
+  float contactAge, coating, frontStep, seatedLoad, transferred, travelWork;
+  int relief;
   int first, second;
   bool played, seated, engaged;
 };
@@ -86,12 +276,12 @@ static float lift(float cc, const float *p) {
                             : (cc >= .5f ? 1.f : 0.f);
   return fmaxf(opening, p[5]);
 }
-static inline float sum(Vec v) { return (v[0] + v[1]) + (v[2] + v[3]); }
+
 // Solve the short felt collision once per note. Area scales with the change
 // of momentum. The pressure pulse then drives every string coordinate.
 // A narrower component models the fast surface layer of the felt.
 static float hammer(Voice &voice, float speed, float hardness, float hz,
-                    float sr, float returning) {
+                    float sr, float returning, float crown) {
   float incident = .43f + 1.2f * speed;
   float v = incident - returning, x = 0, impulse = 0;
   float timeScale = (.00014f + .00112f / (1 + hz / 165)) / 3.22f;
@@ -124,7 +314,20 @@ static float hammer(Voice &voice, float speed, float hardness, float hz,
   float scale = clamp(impulse / (2 * incident), .84f, 1.16f);
   for (int i = 0; i < n; i++)
     voice.force[i] *= .48f * scale / impulse;
-  voice.force[n / 2] += .52f * scale;
+  if (crown > 0) {
+    float sigma =
+        fmaxf(.001f, (.000017f + .000007f * (1 - speed)) * sr * crown);
+    float weight = 0, surface[MaxContact];
+    for (int i = 0; i < n; ++i) {
+      float dx = (i - n / 2) / sigma;
+      surface[i] = expf(-.5f * dx * dx);
+      weight += surface[i];
+    }
+    for (int i = 0; i < n; ++i)
+      voice.force[i] += .52f * scale * surface[i] / weight;
+  } else {
+    voice.force[n / 2] += .52f * scale;
+  }
   voice.contacts = n;
   // Reference pressure width for the calibrated felt. It prevents the
   // nominal spectral roll-off being applied twice when exciting the modes.
@@ -136,7 +339,7 @@ static Vec noise(UInt4 &seed) {
   return __builtin_convertvector((Int4)(z ^ (z >> 13)), Vec) * 8.06549e-10f;
 }
 static void excite(Action &a, Voice &v, int key, int hi, float t, float vol,
-                   float rate) {
+                   float rate, float edge) {
   if (!a.delay) {
     a.rng = UInt4{98123, 2288101, 15944867, 437133};
     a.slow = expf(-7.4f / rate);
@@ -159,14 +362,22 @@ static void excite(Action &a, Voice &v, int key, int hi, float t, float vol,
   // losses of other strings sharing the same bridge.
   float upper = clamp((key - 99) / 7.f, 0, 1);
   a.remaining = int(rate * 2.52f);
-  auto &low = actions[key - 21][hi - 1];
-  auto &high = actions[key - 21][hi];
+  auto &impact = actions[key - 21];
+  auto &low = impact[hi - 1];
+  auto &high = impact[hi];
   vol *= sqrtf(rate / 48000);
   for (int i = 0; i < Bands; i++) {
     auto &f = a.filters[i / 4];
     int j = i % 4;
     float slow = vol * (low.slow[i] + t * (high.slow[i] - low.slow[i]));
     float fast = vol * (low.fast[i] + t * (high.fast[i] - low.fast[i]));
+    if (edge != 0) {
+      // Keep the broad, fast bridge excitation in proportion to the
+      // resolved upper partials. The slow reservoir is unaffected.
+      float high = clamp((boardHz[i] - 2050.f) / 3150.f, 0, 1);
+      fast *= expf(.46f * edge * high *
+                   (.67f + .34f * clamp((boardHz[i] - 5200.f) / 3500.f, 0, 1)));
+    }
     v.bodyDrive[i / 4][j] = .66f * slow * slow;
     f.slow[j] += v.bodyDrive[i / 4][j] * (1 - upper);
     f.treble[j] += v.bodyDrive[i / 4][j] * upper * 1.33f;
@@ -186,13 +397,14 @@ static Vec filter(Section &s, const Filter &f, Vec x) {
 }
 // Transfer just this key's remaining bridge energy into the damped
 // reservoir. A detached upper note must not damp a held bass underneath.
-static void settle(Action &a, const Voice &v, int i, float sr) {
-  int age = v.age + v.travel;
+static void settle(Action &a, const Voice &v, int i, float sr, float share,
+                   int advance) {
+  int age = v.age + v.travel + advance;
   if (age >= 2.52f * sr || i >= a.remaining)
     return;
   float upper = clamp((v.key - 99) / 7.f, 0, 1);
-  float fraction = powf(a.slow, float(age)) * (1 - upper);
-  float high = upper * 1.33f * powf(a.treble, float(age));
+  float fraction = share * powf(a.slow, float(age)) * (1 - upper);
+  float high = share * upper * 1.33f * powf(a.treble, float(age));
   for (int b = 0; b < Bands / 4; b++) {
     Vec energy = v.bodyDrive[b] * fraction;
     Vec treble = v.bodyDrive[b] * high;
@@ -309,8 +521,8 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
     auto &c = calibration[key - 21];
     return c[hi - 1][j] + t * (c[hi][j] - c[hi - 1][j]);
   };
-  float sigma =
-      hammer(v, vel, hardness, hz, rate, clamp(returning, -.075f, .075f));
+  float sigma = hammer(v, vel, hardness, hz, rate,
+                       clamp(returning, -.075f, .075f), Direct ? p[18] : 0);
   float relative = powf(hardness, -.4f);
   // The softest velocities share the threshold at which the hammer
   // escapes. A lighter adjusted touch below one can still tend to zero.
@@ -322,15 +534,53 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   int lower = coordinate < 125 ? int(coordinate) : 125;
   volume *= expf(trim[lower] +
                  (coordinate - lower) * (trim[lower + 1] - trim[lower]));
-  excite(s.action, v, key, hi, t, volume * (1 - .19f * soft), rate);
   float travel = .0045f + .0012f * (1 - vel) + .00030f * relative;
   travel += .0032f * clamp((48 - key) * .044f, 0, 1);
-  v.lag = int(fmaxf(0, rate * (travel + coeff(6)) * p[12] - v.contacts / 2));
+  // Fourth pedal. At comparable action force, the available work scales
+  // with the remaining stroke. Its square root changes the impulse without
+  // substituting a different felt contact or shifting the unisons sideways.
+  // Only part of the key-to-string latency is free hammer travel.
+  float stroke = Direct ? sqrtf(1.f - .70f * p[23]) : 1.f;
+  volume *= stroke;
+  float flight = rate * (travel + coeff(6)) * p[12];
+  v.lag =
+      int(fmaxf(0, flight * (1.f - .50f * (1.f - stroke)) - v.contacts / 2));
   v.travel = v.lag;
   v.closing = 0;
+  v.contactAge = v.seatedLoad = v.transferred = v.travelWork = 0;
+  float cushion = 0, clarity = 0, rapid = 1;
+  v.relief = v.rim.left = 0;
+  v.coating = 0;
+  float loud = 0;
+  if (Direct) {
+    float u = clamp((speed - 68) / 59, 0, 1);
+    cushion = p[19] * u * u * (3 - 2 * u) *
+              (.16f + .84f * clamp((key - 38) / 24.f, 0, 1));
+    // The short, brilliant front and the slower speaking string need
+    // different weights. Short treble strings already expose their upper bands.
+    float keyboard = 1.f - .32f * clamp((key - 52) / 37.f, 0, 1);
+    float playing = .75f + .25f * clamp((speed - 18) / 32.f, 0, 1);
+    clarity = p[22] * keyboard * playing * (1 - .46f * soft);
+    v.relief = (cushion > 0 || clarity != 0) ? int(rate * .055f) : 0;
+    // Give the long, heavy wound courses more time to load the bridge.
+    // Keep their initial low thump behind the resolved contact partials.
+    float plain = clamp((key - 33) / 24.f, 0, 1);
+    float surface = clamp(.16f + .36f * clarity, 0, 1);
+    rapid = .82f + plain * (.27f + .68f * surface);
+    v.coating = .83f - .14f * plain - .16f * plain * surface;
+    v.frontStep = expf(-1 / (rate * (.00343f + .00132f * (1 - vel)) *
+                             (1 - .35f * plain * surface)));
+#ifdef F308_DIRECT
+    const auto &radiated = pressureAtKey[key - 21];
+    loud = expf(radiated[hi - 1] + t * (radiated[hi] - radiated[hi - 1]));
+    v.rim.start(key, rate, vel, loud * volume * (1 - .25f * soft), p[17]);
+#endif
+  }
+  excite(s.action, v, key, hi, t, volume * (1 - .19f * soft), rate, clarity);
   v.rebound = 0;
   v.rise = 0;
-  v.growth = 1 - expf(-(.0001f + 1 / (.0031f + .005f / (1 + hz / 110))) / rate);
+  v.growth =
+      1 - expf(-(.0001f + rapid / (.0031f + .005f / (1 + hz / 110))) / rate);
   v.gain = expf(coeff(0));
   v.damper = 0;
   v.seated = v.engaged = false;
@@ -358,6 +608,12 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   }
   int natural = int(rate * (travel + coeff(6)) - v.contacts / 2);
   float dTime = (natural + moment / impulse) / rate - .006f;
+#ifdef F308_DIRECT
+  v.extension.lifetime = 0;
+  v.extension.start(k, key, rate, tensionRatio, p[1], p[3], p[2],
+                    1.41421356f * loud * volume * p[21] * (1 - .42f * soft), hi,
+                    t, sigma, dTime);
+#endif
   int count = 0;
   for (int j = 0; j < k.count; j++) {
     const auto &m = poles[k.first + j];
@@ -370,6 +626,11 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
     float a = m.drive[hi - 1], b = m.drive[hi];
     // Interpolate amplitudes in log space to keep pianissimo controllable.
     float amp = volume * a * powf(b / a, t) * expf(delta * f / (f + 1800));
+    if (Direct && m.order > 1) {
+      float weight = fminf(1.f, (m.order - 1) * .78f) *
+                     fminf(1.f, 6.f / m.order) * 2100 / (1200 + f);
+      amp *= expf(.115129255f * p[16] * weight);
+    }
     amp *= 1 - soft * (.10f + .10f * m.split / (.12f + fabsf(m.split)));
     auto &g = v.groups[count / Lanes];
     int lane = count % Lanes;
@@ -377,6 +638,34 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
       g.expires = int(fminf(26, 15 / m.loss) * rate * p[2]);
     g.c[lane] = cosf(angle) * loss;
     g.s[lane] = sinf(angle) * loss;
+    g.prompt[lane] = g.contact[lane] = 0;
+    if (Direct) {
+      // A broader pressure footprint opposes short waves on a strong
+      // blow. Its effect is largest while the bridge is still accelerating.
+      float bend = fmaxf(0, (f * f - hz * hz) / (2130.f * 2130.f));
+      float patch = m.order > 1 ? bend / (1 + .73f * bend) : 0;
+      float cover =
+          cushion * patch * (1 - .44f * clamp((key - 84) / 18.f, 0, 1));
+      float fast = m.loss / (m.loss + 16.f);
+      // Separate a short contact edge from the sustained pressure.
+      // The footprint excludes the fundamental and saturates above 5 kHz.
+      float lift = clamp((f - 1300.f) / 2400.f, 0, 1);
+      float sharp = clamp((f - 3200.f) / 3200.f, 0, 1);
+      float edge = m.order > 1 ? clarity * (.76f * lift + .24f * sharp) : 0;
+      float late = .054f + .061f * fast - .073f * sharp;
+      // Moving away from the lid axis attenuates short waves gradually.
+      // Direction changes radiation only, never pitch, loss or contact.
+      float offAxis = 1 - p[20];
+      float directivity = f * f / (f * f + 2400.f * 2400.f);
+      amp *= expf(-cover * (.115f + .078f * fast) + edge * late -
+                  .62f * offAxis * directivity);
+      g.prompt[lane] = 1 - expf(-cover * (.435f + .25f * fast) +
+                                edge * (.615f + .10f * fast));
+      // Finite damper width preferentially absorbs higher derivatives of
+      // string displacement. Use the order as well as the acoustic frequency.
+      float n = float(m.order - 1);
+      g.contact[lane] = (.19f * n / (2.f + n) + .18f * patch);
+    }
     float w = Tau * f * sigma;
     g.drive[lane] = amp / (.52f + .48f * expf(-.5f * w * w));
     g.x[lane] = g.y[lane] = 0;
@@ -397,6 +686,7 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   while (count % Lanes) {
     auto &g = v.groups[count / Lanes];
     int j = count % Lanes;
+    g.prompt[j] = g.contact[j] = 0;
     g.drive[j] = g.x[j] = g.y[j] = g.c[j] = g.s[j] = g.l[j] = g.r[j] = g.ql[j] =
         g.qr[j] = 0;
     ++count;
@@ -408,11 +698,12 @@ static void couple(Piano &p, float *l, float *r, int frames, float sr,
                    float pedal, float amount) {
   auto &bridge = p.bridge;
   if (!bridge.initialized) {
+    const auto *key = keys;
     bridge.closed = expf(-43 / sr);
     for (int k = 0; k < 88; k++) {
       auto &g = bridge.strings[k / 4];
       int j = k % 4;
-      float f = keys[k].f0;
+      float f = key[k].f0;
       float loss = .87f + .00155f * f;
       float step = expf(-loss / sr);
       float theta = Tau * f / sr;
@@ -421,7 +712,7 @@ static void couple(Piano &p, float *l, float *r, int frames, float sr,
       g.step[j] = (1 - step) * clamp(3.8f / loss, .65f, 2.6f);
       g.pan[j] = (k - 42) * .0085f;
       for (int order = 2; order <= 3; order++) {
-        float b = keys[k].b;
+        float b = key[k].b;
         float partial = f * order * sqrtf((1 + b * order * order) / (1 + b));
         float damping = 1.28f + .37f * (order - 2) + .00173f * partial;
         float decay = expf(-damping / sr);
@@ -519,6 +810,74 @@ static void soundboard(Body &b, float &l, float &r, float sr, float wet) {
   r += wet * (b.lp[1] - b.lp[3] + b.lp[5] - b.lp[7]);
 }
 
+static bool closeDamper(Voice &v, Action &action, int start, int frames,
+                        float sr, float pedal, const float *p, float *work) {
+  // Cross-fade to the free top strings over the break in the dampers.
+  float lift = Direct ? clamp((v.key - 83) / 7.f, 0, 1) : 0;
+  float pressure = v.played ? 0 : (1 - pedal);
+  float damped = 1 - lift * lift * (3 - 2 * lift);
+  if (!damped)
+    pressure = 0;
+  float rate = 1.f / (sr * p[7]);
+  float contact = 1.f / (.009f * sr);
+  if (!v.seated && !v.engaged && pressure > 0) {
+    // The same falling damper closes differently on a fresh strike
+    // and on strings that have had time to lose their initial energy.
+    float time = v.age / sr;
+    int j = time < .56f ? 0 : 1;
+    float t = clamp(j ? (time - .56f) / .7f : (time - .12f) / .44f, 0, 1);
+    auto &d = felt[v.key - 21];
+    for (int h = 0; h < 3; h++)
+      v.damping[h] = d[j][h] + t * (d[j + 1][h] - d[j][h]);
+  }
+  v.engaged = v.seated || pressure > 0;
+  if (!v.engaged && !v.damper && !v.seatedLoad)
+    return false;
+  for (int i = start; i < frames; ++i) {
+    float elapsed = 0;
+    if (!Direct) {
+      // Keep the original reference probe for fitting each microphone.
+      v.damper += contact * ((v.seated ? 1 : pressure) - v.damper);
+      v.closing = (v.seated || pressure >= .999f) ? v.closing + 1 : 0;
+      if (!v.seated && v.closing > int(.001f * sr * p[11])) {
+        v.seated = true;
+        settle(action, v, i, sr, 1, i - start);
+      }
+      elapsed = v.closing / sr;
+    } else {
+      // Integrate the actual closure. A shallow brush leaves a small
+      // fraction of the energy irreversibly absorbed, even under a rapid
+      // repedal. At full lift an unseated damper returns to rest.
+      float gap = 1 - pressure;
+      v.travelWork = pressure > 0 ? v.travelWork + (1 - gap * gap * gap) : 0;
+      float progress =
+          clamp((v.travelWork - .001f * sr * p[11]) / (.0075f * sr), 0, 1);
+      float seal =
+          pressure * pressure * progress * progress * (3 - 2 * progress);
+      v.seatedLoad = fmaxf(v.seatedLoad, seal);
+      if (v.seatedLoad > v.transferred + .03125f ||
+          (v.seatedLoad == 1 && v.transferred < 1)) {
+        settle(action, v, i, sr, v.seatedLoad - v.transferred, i - start);
+        v.transferred = v.seatedLoad;
+      }
+      v.damper += contact * (fmaxf(pressure, v.seatedLoad) - v.damper);
+      v.contactAge += v.damper / sr;
+      elapsed = v.contactAge;
+    }
+    if (v.damper < 1.e-15f)
+      v.damper = 0;
+    float a = v.damping[0], b = v.damping[1], c = v.damping[2];
+    float absorb = a + (b - a) * clamp((elapsed - .080f) / .168f, 0, 1) +
+                   (c - b) * clamp((elapsed - .37f) / .31f, 0, 1) +
+                   .325f * clamp(elapsed * 9, 0, 1);
+    float seating = .91f + .41f * clamp((v.key - 28) / 28.f, 0, 1);
+    work[i] = rate * absorb * v.damper;
+    if (Direct)
+      work[i] *= seating * damped;
+  }
+  return true;
+}
+
 static void render(Voice &v, StringGroup *strings, Action &action, float *left,
                    float *right, int frames, float sr, float pedal,
                    const float *p) {
@@ -533,21 +892,87 @@ static void render(Voice &v, StringGroup *strings, Action &action, float *left,
     --v.count;
   if (!v.count)
     return;
+  float work[Block] = {}, front[Block] = {};
+  bool damp = closeDamper(v, action, start, frames, sr, pedal, p, work);
+  bool selective = damp && Direct;
+  int endFront = start + v.relief - v.age;
+  if (endFront > frames)
+    endFront = frames;
+  for (int i = start; i < endFront; ++i) {
+    float t = 1 - float(v.age + i - start) / v.relief;
+    front[i] = t * t * t;
+  }
   Modes L[Block] = {}, R[Block] = {};
-  for (int j = 0; j < v.count; j++) {
+#ifdef F308_DIRECT
+  if (v.extension.lifetime > v.age)
+    v.extension.move(start, frames, v.age, v.contacts, v.force, work, L, R);
+#endif
+  int j = 0;
+  // Interleave two independent unison groups during free decay.
+  // Each still uses the original recurrence and accumulation order.
+  if (Direct && !selective && v.age >= v.contacts && endFront <= start) {
+    for (; j + 1 < v.count && v.groups[j + 1].expires >= v.age + frames - start;
+         j += 2) {
+      auto &one = v.groups[j];
+      auto &two = v.groups[j + 1];
+      Modes x = one.x, y = one.y, u = two.x, w = two.y;
+      for (int i = start; i < frames; ++i) {
+        L[i] += x * one.l + y * one.ql;
+        R[i] += x * one.r + y * one.qr;
+        L[i] += u * two.l + w * two.ql;
+        R[i] += u * two.r + w * two.qr;
+        Modes nx = x * one.c - y * one.s;
+        Modes nu = u * two.c - w * two.s;
+        y = y * one.c + x * one.s;
+        w = w * two.c + u * two.s;
+        x = nx;
+        u = nu;
+      }
+      auto live = (__builtin_elementwise_abs(x) +
+                   __builtin_elementwise_abs(y)) > Modes(1.e-18f);
+      one.x = live ? x : Modes(0);
+      one.y = live ? y : Modes(0);
+      live = (__builtin_elementwise_abs(u) + __builtin_elementwise_abs(w)) >
+             Modes(1.e-18f);
+      two.x = live ? u : Modes(0);
+      two.y = live ? w : Modes(0);
+    }
+  }
+  for (; j < v.count; j++) {
     auto &m = v.groups[j];
     Modes x = m.x, y = m.y;
     int end = m.expires - v.age + start;
     if (end > frames)
       end = frames;
     int i = start;
-    for (; i < end && v.age + i - start < v.contacts; i++) {
-      x += m.drive * v.force[v.age + i - start];
-      L[i] += x * m.l + y * m.ql;
-      R[i] += x * m.r + y * m.qr;
+    int shaped = start + v.contacts - v.age;
+    if (endFront > shaped)
+      shaped = endFront;
+    for (; i < end && i < shaped; i++) {
+      int age = v.age + i - start;
+      if (age < v.contacts)
+        x += m.drive * v.force[age];
+      Modes weight = 1 - m.prompt * front[i];
+      L[i] += (x * m.l + y * m.ql) * weight;
+      R[i] += (x * m.r + y * m.qr) * weight;
       Modes nx = x * m.c - y * m.s;
       y = y * m.c + x * m.s;
       x = nx;
+      if (selective) {
+        Modes loss = 1 - work[i] * m.contact;
+        x *= loss;
+        y *= loss;
+      }
+    }
+    if (selective) {
+      for (; i < end; ++i) {
+        L[i] += x * m.l + y * m.ql;
+        R[i] += x * m.r + y * m.qr;
+        Modes loss = 1 - work[i] * m.contact;
+        Modes nx = x * m.c - y * m.s;
+        y = (y * m.c + x * m.s) * loss;
+        x = nx * loss;
+      }
     }
     for (; i < end; i++) {
       L[i] += x * m.l + y * m.ql;
@@ -563,46 +988,14 @@ static void render(Voice &v, StringGroup *strings, Action &action, float *left,
     m.x = alive ? x : Modes(0);
     m.y = alive ? y : Modes(0);
   }
-  float pressure = v.played ? 0 : 1 - pedal;
-  float rate = 1.f / (sr * p[7]);
-  float contact = 1.f / (.009f * sr);
-  if (!v.seated && !v.engaged && pressure > 0) {
-    // The same falling damper closes differently on a fresh strike
-    // and on strings that have had time to lose their initial energy.
-    float time = v.age / sr;
-    int j = time < .56f ? 0 : 1;
-    float t = clamp(j ? (time - .56f) / .7f : (time - .12f) / .44f, 0, 1);
-    auto &d = felt[v.key - 21];
-    for (int h = 0; h < 3; h++)
-      v.damping[h] = d[j][h] + t * (d[j + 1][h] - d[j][h]);
-  }
-  v.engaged = v.seated || pressure > 0;
-  const bool damp = v.engaged || v.damper > 0;
   for (int i = start; i < frames; i++) {
     if (v.gain < .000008f || v.age >= v.groups[0].expires) {
       v.count = 0;
       break;
     }
     v.rise += v.growth * (1 - v.rise);
-    // A lifted pedal can catch a damper while it is travelling. Once it
-    // seats, the decaying aftersound cannot be sustained a second time.
-    if (damp) {
-      v.damper += contact * ((v.seated ? 1 : pressure) - v.damper);
-      if (v.damper < 1.e-15f)
-        v.damper = 0;
-      v.closing = (v.seated || pressure >= .999f) ? v.closing + 1 : 0;
-
-      if (!v.seated && v.closing > int(.001f * sr * p[11])) {
-        v.seated = true;
-        settle(action, v, i, sr);
-      }
-      float elapsed = v.closing / sr;
-      float a = v.damping[0], b = v.damping[1], c = v.damping[2];
-      float absorb = a + (b - a) * clamp((elapsed - .080f) / .168f, 0, 1) +
-                     (c - b) * clamp((elapsed - .37f) / .31f, 0, 1) +
-                     .325f * clamp(elapsed * 9, 0, 1);
-      v.gain *= 1 - rate * absorb * v.damper;
-    }
+    if (damp)
+      v.gain *= 1 - work[i];
     if (v.rebound > 0) {
       --v.rebound;
       v.gain *= v.reduction;
@@ -618,6 +1011,14 @@ static void render(Voice &v, StringGroup *strings, Action &action, float *left,
     ++v.age;
     v.lastL = gain * sum(L[i].lo + L[i].hi);
     v.lastR = gain * sum(R[i].lo + R[i].hi);
+    if (v.rim.left > 0)
+      v.rim.ring(v.age <= v.contacts ? v.force[v.age - 1] : 0,
+                 .5f * (v.lastL + v.lastR), v.lastL, v.lastR);
+    if (v.coating > 1.e-6f) {
+      v.lastL *= 1 - v.coating;
+      v.lastR *= 1 - v.coating;
+      v.coating *= v.frontStep;
+    }
     v.level =
         fmaxf(v.level * v.levelFall, fmaxf(fabsf(v.lastL), fabsf(v.lastR)));
     if (strings)
@@ -666,8 +1067,9 @@ extern "C" void kotone_v1(Piano *s, float *l, float *r, unsigned frames,
       l[i] = r[i] = 0;
     return;
   }
-  for (unsigned off = 0; off < frames; off += Block) {
-    int n = frames - off < Block ? int(frames - off) : Block;
+  const unsigned batch = Direct ? Block : 32;
+  for (unsigned off = 0; off < frames; off += batch) {
+    int n = int(frames - off < batch ? frames - off : batch);
     float left[Block] = {}, right[Block] = {};
     for (int j = 0; j < s->high; j++) {
       auto &v = s->voices[j];

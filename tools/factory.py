@@ -41,21 +41,128 @@ D274_20261213 = {
     "trim": 2.31,
 }
 
+# Early single-microphone instruments retain their original calibration.
+F308_ROOM = {
+    "felt": 1.035,
+    "stretch": 0.86,
+    "decay": 0.865,
+    "unison": 0.855,
+    "board": 0.22,
+    "release": 1.075,
+    "action": 0.855,
+    "catch": 8.5,
+    "travel": 0.64,
+    "resonance": 0.138,
+    "trim": 3.72,
+}
+
+# The grand, its scale and unison tuning stay the same across the bank.
+# Only performance and radiation settings differ from Concert.
+F308_VARIANTS = {
+    "1": {
+        "felt": 0.78,
+        "decay": 0.92,
+        "width": 0.90,
+        "release": 0.94,
+        "trim": 5.35,
+        "action": 0.84,
+        "catch": 15.0,
+        "travel": 0.81,
+        "resonance": 0.111,
+        "soft": 0.085,
+        "half": 0.65,
+        "partials": 1.27,
+        "wood": 0.78,
+        "crown": 0.91,
+        "forte": 0.68,
+        "perspective": 0.45,
+        "axial": 0.74,
+        "clarity": 0.56,
+    },
+    "2": {
+        "felt": 1.12,
+        "decay": 1.08,
+        "width": 1.12,
+        "release": 1.04,
+        "trim": 2.85,
+        "action": 0.95,
+        "catch": 14.0,
+        "travel": 0.73,
+        "resonance": 0.165,
+        "half": 0.45,
+        "partials": 1.12,
+        "wood": 0.75,
+        "crown": 0.40,
+        "forte": 0.40,
+        "axial": 0.88,
+        "clarity": 1.67,
+    },
+    "3": {
+        "felt": 1.095,
+        "decay": 0.95,
+        "width": 0.825,
+        "release": 0.87,
+        "trim": 4.05,
+        "action": 0.76,
+        "catch": 8.0,
+        "travel": 0.267,
+        "resonance": 0.085,
+        "partials": 1.34,
+        "wood": 0.52,
+        "crown": 0.49,
+        "forte": 0.48,
+        "perspective": 0.91,
+        "axial": 0.69,
+        "clarity": 1.46,
+    },
+    "classic": {
+        "felt": 0.985,
+        "decay": 1.035,
+        "width": 0.965,
+        "release": 1.0,
+        "trim": 2.9,
+        "action": 0.91,
+        "catch": 12.0,
+        "travel": 0.85,
+        "resonance": 0.144,
+        "partials": 1.48,
+        "wood": 0.77,
+        "crown": 0.56,
+        "forte": 0.49,
+        "perspective": 0.78,
+        "axial": 0.82,
+        "clarity": 0.97,
+    },
+}
+
 # Values are in panel units. Adjust the instrument's direct sound separately
 # from its room. Keep the original preset at a stable ID for A/B or recall.
 STUDIO = {
     "F308 Model": {
-        "felt": 1.035,
-        "stretch": 0.86,
-        "decay": 0.865,
-        "unison": 0.855,
-        "board": 0.22,
-        "release": 1.075,
-        "action": 0.855,
-        "catch": 8.5,
-        "travel": 0.64,
-        "resonance": 0.138,
-        "trim": 3.72,
+        "felt": 1.064,
+        "stretch": 0.99,
+        "decay": 1.0,
+        "unison": 0.974,
+        "board": 0.0,
+        "pedal": 0,
+        "width": 1.025,
+        "release": 1.0,
+        "touch": 1.0,
+        "trim": 3.55,
+        "action": 0.925,
+        "catch": 11.0,
+        "travel": 0.725,
+        "resonance": 0.129,
+        "soft": 0.0,
+        "half": 0.0,
+        "partials": 1.02,
+        "wood": 0.68,
+        "crown": 0.47,
+        "forte": 0.36,
+        "perspective": 1,
+        "axial": 0.81,
+        "clarity": 1.22,
+        "fourth": 0,
     },
     "D274": {
         "felt": 1.0,
@@ -151,6 +258,8 @@ def add_ensemble(data):
 def voice(data, name):
     settings = STUDIO[name]
     controls = {c["id"] for c in data["controls"]}
+    if name == "F308 Model" and "perspective" not in controls:
+        settings = F308_ROOM
     if name == "D274" and "voicing" not in controls:
         settings = D274_20261213
     if not settings.keys() <= controls:
@@ -162,6 +271,10 @@ def voice(data, name):
             dict(default, id="classic", name="Classic", values=default["values"].copy())
         )
     default["values"].update(settings)
+    if name == "F308 Model" and "perspective" in controls:
+        for preset in bank:
+            if preset["id"] in F308_VARIANTS:
+                preset["values"] = default["values"] | F308_VARIANTS[preset["id"]]
     if "ensemble" in settings:
         insert = default["values"] | {
             "ensemble": 0,

@@ -23,7 +23,7 @@ python tools/release.py --list
 
 | 目录 | 本机输入 |
 | --- | --- |
-| `instruments/piano/.local/` | [F308 校准](f308.md)最后生成的 `F308Modes.h` |
+| `instruments/piano/.local/` | [F308 校准](f308.md)的单一近场表 `F308Direct.h` |
 | `instruments/piano/d274/.local/` | D-274 Resonance 的 `D274Modes.h`、`BridgeRise.h`、`CaseModes.h`、`StrikeLevel.h`、`VoiceBalance.h` |
 | `instruments/pluck/ricochet/.local/` | 对应 1.1 版的 `Voice.h` 和 `Profile.h` |
 
@@ -59,7 +59,7 @@ python tools/fit_piano.py
 python tests/pack.py
 ```
 
-打包器构建 [Glass](../instruments/synth/glass.cpp) 和 [木鸣 Timber](../instruments/pluck/reed.rs)，同时生成插件内置的 Glass 头文件。第二个构建器生成 [Piano](../instruments/piano/piano.cpp)。[F308](f308.md) 需要独立的本地数据。已有校准头文件时可运行 `python tools/build_f308.py --reuse-header --out 目录`，目录内须有 F308Modes.h。三个构建器都接受 `--wasm-only`。默认在 Windows 生成 Wasm 和 x64 MSVC Bitcode，在其他系统生成 Wasm。
+打包器构建 [Glass](../instruments/synth/glass.cpp) 和 [木鸣 Timber](../instruments/pluck/reed.rs)，同时生成插件内置的 Glass 头文件。第二个构建器生成 [Piano](../instruments/piano/piano.cpp)。[F308](f308.md) 需要独立的本地数据。已有近场标定头文件时可运行 `python instruments/piano/build_concert.py --out build/f308-ready`。从输出目录已有的 `F308Direct.h` 单独打包可用 `python tools/build_f308.py --direct --reuse-header --out 目录`，可加 `--wasm-only`。单话筒拟合试验使用 `F308Modes.h`，省略 `--direct`。默认在 Windows 生成 Wasm 和 x64 MSVC Bitcode，在其他系统生成 Wasm。
 
 ## Windows x64 插件
 
@@ -174,7 +174,7 @@ extern "C" void kotone_v1(void* state, float* left, float* right,
 
 Glass、Piano 和 木鸣 Timber 在立体声输出端使用固定增益。F308、Luce II、萤簧和绒林的构建器调用 `tools/factory.py`。F308 中间模型拟合录音时使用 `--reference-level` 保留参考电平，最终模型再应用出厂设置。D-274 和两款旧版主奏在完整包构建时从源码与本机参数重建，也能单独从已有成品导入。
 
-示例中的 `originals` 指本地原始乐器目录。可单独指定其中任一件。导入器按 ID 识别乐器，保留已有模块。新版默认预设按 `STUDIO` 设置音色和固定输出。Classic 保存上一版校准后的默认音色，其余原预设延续此前的相对增益。重复导入不会叠加增益。Luce II、萤簧和绒林要重新编译才能增加泛音与合唱，直接导入缺少相应 DSP 的旧包只校准电平。Insert • External FX 保留新声源并关闭内置合唱和空间。
+示例中的 `originals` 指本地原始乐器目录。可单独指定其中任一件。导入器按 ID 识别乐器，保留已有模块。新版默认预设按 `STUDIO` 设置音色和固定输出。F308 的五个预设共享近场标定，包括 Classic。其他乐器的 Classic 保存上一版校准后的默认音色。重复导入不会叠加增益。Luce II、萤簧和绒林要重新编译才能增加泛音与合唱，直接导入缺少相应 DSP 的旧包只校准电平。Insert • External FX 保留新声源并关闭内置合唱和空间。
 
 ```powershell
 python tools/factory.py "originals/F308 Model.kotone" "originals/D274 - Resonance.kotone"
