@@ -1,4 +1,4 @@
-// Alloy | Drop Midbass. Each note has its own non-linear path. The low mids
+// Alloy | Bass. Each note has its own non-linear path. The low mids
 // belong to a single harmonic series. Only the upper partials get side voices.
 #include <math.h>
 
@@ -20,6 +20,11 @@ enum Param {
   Motion,
   Width,
   Level,
+  Piano,
+  Harmonics,
+  Wobble,
+  Rate,
+  Shape,
   Params
 };
 
@@ -133,14 +138,19 @@ struct Drift {
   }
 };
 
+#include "strike.h"
+
 struct Row {
   Rotor main, left, right;
   V gain, step, source, pilot, body, bite, edge, air, stereo;
   V offsetL, offsetR, diffuse, chest;
   V baseCos, baseSin, spread, stretch;
-  void move(float depth) {
+  V hz2, lock, lockStep, phaseSide;
+  void move(float depth, float lockAmount) {
     const V rate = spread * depth;
-    main.speed(baseCos, baseSin, stretch * depth);
+    // Concentrate pitch in the direct path. Motion retains its full range
+    // in the two side voices even with Harmonics fully up.
+    main.speed(baseCos, baseSin, stretch * (depth * (1 - .74f * lockAmount)));
     left.speed(baseCos, baseSin, rate * offsetL);
     right.speed(baseCos, baseSin, -rate * offsetR);
   }
@@ -151,8 +161,12 @@ struct Row {
 struct Voice {
   Row row[groups];
   Heat heat;
+  KeyBed keys;
+  Pulse pulse;
+  bool tailOnly;
   Pair prior;
-  float keyHz, velocity, vGain, on, gate, tail, accent, fast, bend, motion;
+  float keyHz, velocity, vGain, on, gate, tail, accent, fast, bend, motion,
+      lockAmount;
   float strength, dirt, dirtStep, haze, noiseRate, noiseScale;
   float halfX, halfY, halfCos, halfSin, stack, feedGain;
   Drift midPhase, sidePhase;
@@ -162,8 +176,9 @@ struct Voice {
   int key, count, exciteCount, remain;
   bool active, down, choked, held;
 
-  void tune(float sr, float wheel, float depth) {
+  void tune(float sr, float wheel, float depth, float resolved) {
     const float hz = keyHz * exp2f(wheel / 6);
+    keys.tune(hz, sr);
     halfCos = cosf(.5f * tau * hz / sr);
     halfSin = sinf(.5f * tau * hz / sr);
     const float end = fminf(16200, .43f * sr);
@@ -204,6 +219,7 @@ struct Voice {
         r.edge[k] = 1 / (1 + fourth(2040 / f)) / (1 + fourth(f / 4900));
         r.air[k] = 1 / (1 + fourth(3400 / f));
         r.stereo[k] = space;
+        r.hz2[k] = f * f;
         r.diffuse[k] = 1 / (1 + fourth(1720 / f));
         const float x =
             (1 - smooth((f - 970) / 570)) * smooth((f - 92) / 148) / sqrtf(n);
@@ -217,12 +233,13 @@ struct Voice {
     const float norm = 1 / sqrtf(fmaxf(.60f, energy));
     const float driveIn = 1 / sqrtf(fmaxf(.65f, feed));
     for (int g = 0; g < count; ++g) {
-      row[g].move(depth);
+      row[g].move(depth, resolved);
       row[g].source *= norm;
       row[g].pilot *= driveIn;
     }
     bend = wheel;
     motion = depth;
+    lockAmount = resolved;
   }
 
   void start(int note, float hz, float vel, float sr, const float *p,
@@ -240,6 +257,9 @@ struct Voice {
     held = choked = false;
     prior = {};
     heat.reset(sr);
+    pulse = {};
+    tailOnly = false;
+    keys.strike(hz, vel, sr, p, serial * 1103515245u + 12345u);
     // A short band of felt noise at key-down gives the harder eighths
     // a clear start without another low oscillator or a bass drum.
     noiseLow = noiseHigh = hit = 0;
@@ -258,7 +278,7 @@ struct Voice {
     unsigned seed = serial * 747796405u + 2891336453u;
     for (int g = 0; g < count; ++g) {
       auto &r = row[g];
-      r.gain = 0.f;
+      r.gain = r.lock = 0.f;
       for (int k = 0; k < 4; ++k) {
         const float n = 4 * g + k + 1.f;
         // Phase dispersion leaves a definite leading edge, without a
@@ -276,6 +296,8 @@ struct Voice {
                                                  : -2.9f) -
                                        lead);
         r.main.phase(k, a);
+        keys.align(g * 4 + k + 1, hz, a);
+        r.phaseSide[k] = 2.89f * sinf(n * 1.37f + .21f * n * n);
         r.left.phase(k, a + 3.05f * sinf(2.76f * n + .41f * n * n) +
                             .99f * vary(seed));
         r.right.phase(k, a + 2.93f * sinf(1.14f * n + .73f * n * n + 1.8f) +
@@ -284,17 +306,18 @@ struct Voice {
         r.offsetR[k] = .79f + .34f * sinf(1.7f * n + .19f * n * n);
       }
     }
-    tune(sr, pitch, p[Motion]);
+    tune(sr, pitch, p[Motion], p[Harmonics]);
     dirt = p[Drive];
   }
 
-  void prepare(float sr, const float *p, float wheel, float pitch) {
+  void prepare(float sr, const float *p, float wheel, float pitch, float bpm) {
     if (pitch != bend) {
-      tune(sr, pitch, p[Motion]);
-    } else if (p[Motion] != motion) {
+      tune(sr, pitch, p[Motion], p[Harmonics]);
+    } else if (p[Motion] != motion || p[Harmonics] != lockAmount) {
+      lockAmount = p[Harmonics];
       motion = p[Motion];
       for (int g = 0; g < count; ++g)
-        row[g].move(motion);
+        row[g].move(motion, lockAmount);
     }
     const float dt = tick / sr;
     remain = tick;
@@ -302,8 +325,15 @@ struct Voice {
       const float release = choked ? .0022f : .0033f * exp2f(5.5f * p[Release]);
       gate *= expf(-dt / release);
     }
+    keys.prepare(sr, p, vGain, !down && !held, choked);
+    const auto sweep = pulse.next(sr, p, bpm);
     if (gate < 1.e-5f) {
-      active = false;
+      // The piano damper normally speaks longer than the synth envelope.
+      // Stop spending cycles on the silent oscillator and drive banks.
+      tailOnly = true;
+      amp = 0;
+      if (keys.damper * p[Piano] * vGain < 1.e-5f)
+        active = false;
       return;
     }
     on = fminf(1.f, on + dt / .0022f);
@@ -312,7 +342,11 @@ struct Voice {
     const float strike = touch * (.52f * accent + .48f * fast);
     const float sustain = .13f + .87f * p[Hold];
     const float env = gate * smooth(on) * (sustain + (1 - sustain) * tail);
-    const float weight = env * vGain * (1 + strike * .85f);
+    // Bring the driven sustain forward as the string decays. Short stabs
+    // retain their original accent, and Hold still controls the long level.
+    const float handover = (1 - tail) * sq(1 - tail);
+    const float carry = 1 + .39f * p[Piano] * p[Hold] * handover;
+    const float weight = env * vGain * (1 + strike * .85f) * carry;
     tail = tiny(tail * expf(-dt / .146f));
     accent = tiny(accent * expf(-dt / .066f));
     fast = tiny(fast * expf(-dt / .012f));
@@ -339,6 +373,9 @@ struct Voice {
     const float spread = norm * w * .70710678f,
                 movement = norm * m * .70710678f;
     const float top = 1 + .28f * strike;
+    const float harmonic = 1.15f * p[Harmonics];
+    const float texture = .36f * p[Piano] + .32f * p[Harmonics];
+    const float support = .27f * p[Piano] + .18f * p[Harmonics];
     haze = p[Grain] * (.95f + .37f * p[Drive]);
     for (int g = 0; g < count; ++g) {
       auto &r = row[g];
@@ -349,16 +386,30 @@ struct Voice {
       const V colour = (1 + body * weightBand) * (1 + bite * r.bite) *
                        (1 + soften * r.edge) * (1 + shine * r.air);
       const V gain = r.source * colour * (1 + (top - 1) * r.bite) *
+                     (1 + support * r.chest) *
                      (1 - .22f * haze * haze * r.diffuse) *
-                     (1 + compensate * r.stereo);
-      r.step = (gain - r.gain) * (1.f / tick);
+                     (1 + texture * r.diffuse) * (1 + compensate * r.stereo);
+      // Reinforce the centre oscillator before the two drifting neighbours,
+      // divider and grain are added. Only this direct component stays locked
+      // when the upper sides are moving. The useful band follows Bite.
+      const V offset = r.hz2 * sweep.inverseHz2 - 1;
+      const V focus =
+          1 + (sweep.resonance * r.stereo) / (1 + 3.9f * offset * offset);
+      const V filter =
+          (1 - sweep.shut * r.stereo * (.54f + .43f * r.diffuse)) * focus;
+      const V locked = harmonic * gain * r.stereo *
+                       (r.bite + .40f * r.edge * (1 - r.air)) *
+                       (1 - .96f * sweep.shut) * focus;
+      r.lockStep = (locked - r.lock) * (1.f / tick);
+      r.step = (gain * filter - r.gain) * (1.f / tick);
     }
     const float drive = p[Drive];
     const float push = drive * (1.95f - drive * (1.27f - .32f * drive));
     const float target = weight * (1 - .16f * push);
     dirtStep = (push - dirt) * (1.f / tick);
-    const float parallel =
-        weight * (.10f + 1.47f * push) * (1.24f - .67f * p[Silk]);
+    const float parallel = weight * (.10f + 1.47f * push) *
+                           (1.24f - .67f * p[Silk]) * (1 - .88f * sweep.shut) *
+                           (1 + .63f * texture);
     ampStep = (target - amp) * (1.f / tick);
     gritStep = (parallel - grit) * (1.f / tick);
     spanStep = (spread - span) * (1.f / tick);
@@ -367,15 +418,23 @@ struct Voice {
   }
 
   void mix(Pair *out, int frames, float sr, const float *p, float wheel,
-           float pitch) {
+           float pitch, float bpm) {
     int i = 0;
     while (i < frames && active) {
       if (remain == 0)
-        prepare(sr, p, wheel, pitch);
+        prepare(sr, p, wheel, pitch, bpm);
       if (!active)
         break;
       const int n = remain < frames - i ? remain : frames - i;
 
+      if (tailOnly) {
+        for (int j = 0; j < n; ++j, ++i) {
+          prior = keys.next(p[Width]);
+          out[i].add(prior);
+        }
+        remain -= n;
+        continue;
+      }
       for (int j = 0; j < n; ++j, ++i) {
         V centre = 0.f, shimmer = 0.f, side = 0.f, pilot = 0.f;
         const float dm =
@@ -393,12 +452,15 @@ struct Voice {
         for (int g = 0; g < count; ++g) {
           auto &r = row[g];
           r.gain += r.step;
+          r.lock += r.lockStep;
           const V x = r.main.x, a = r.left.x, b = r.right.x;
           const V wideGain = r.gain * r.stereo;
           const V shifted = split * r.stereo;
           const V grain = dm * r.diffuse + shifted;
           centre +=
               (x + grain * r.main.y) * (r.gain + (strength - 1) * wideGain);
+          centre += x * r.lock;
+          side += r.main.y * r.lock * r.phaseSide;
           shimmer += (a + b + grain * (r.left.y + r.right.y)) * wideGain;
           side +=
               (a - b + (ds * r.diffuse - shifted) * (r.left.y - r.right.y)) *
@@ -418,13 +480,15 @@ struct Voice {
         if (noiseEnv > 1.e-5f) {
           noiseHigh += noiseTop * (vary(random) - noiseHigh);
           noiseLow += noiseCut * (noiseHigh - noiseLow);
-          click = 1.12f * hit * noiseEnv * (noiseHigh - noiseLow);
+          click = 1.12f * hit * noiseEnv * (noiseHigh - noiseLow) *
+                  (1 - .37f * p[Piano]);
           noiseEnv *= noiseFall;
         }
         const float lowFeed = stack * sub * (.93f + .36f * (3 - 4 * sub * sub));
         const float wet = heat.run((sum(pilot) + lowFeed) * feedGain, dirt);
         prior = {amp * (sum(centre) + flow * sum(shimmer) + click) + grit * wet,
                  amp * span * sum(side)};
+        prior.add(keys.next(p[Width]));
         out[i].add(prior);
       }
       remain -= n;
@@ -436,14 +500,23 @@ struct State {
   Voice note[voices];
   Pair stolen;
   float settings[Params], mod, wheel, target, bend, slew, fade, master,
-      smoothLevel;
+      smoothLevel, bpm, trim;
   unsigned serial;
   int until;
   bool ready, pedal;
 
+  float balance() const {
+    const float hammer = settings[Piano], extra = settings[Harmonics];
+    const float motion = settings[Wobble];
+    return (1 + .082f * motion) /
+           sqrtf(1 + 2.20f * sq(hammer) + .84f * extra + .88f * sq(extra));
+  }
   void init(const float *p, float sr) {
     for (int i = 0; i < Params; ++i)
       settings[i] = unit(.01f * p[i]);
+    settings[Rate] = p[Rate];
+    bpm = 120;
+    trim = balance();
     slew = 1 - expf(-tick / (sr * .009f));
     smoothLevel = 1 - expf(-1 / (sr * .006f));
     fade = expf(-1800 / sr);
@@ -455,6 +528,8 @@ struct State {
       mod = unit(value);
     if (key == -3)
       target = fmaxf(-1, fminf(1, value));
+    if (key == -4 && value > 0 && value <= 1000)
+      bpm = value;
     if (key == -5) {
       pedal = value >= .5f;
       if (!pedal)
@@ -500,7 +575,9 @@ struct State {
         a = b;
     };
     for (int i = 0; i < Params; ++i)
-      to(settings[i], unit(.01f * p[i]));
+      if (i != Rate)
+        to(settings[i], unit(.01f * p[i]));
+    settings[Rate] = p[Rate];
     to(bend, target);
     to(wheel, mod);
     until = tick;
@@ -530,8 +607,9 @@ extern "C" void kotone_v1(void *memory, float *l, float *r, unsigned frames,
     Pair buffer[tick] = {};
     for (auto &v : s.note)
       if (v.active)
-        v.mix(buffer, n, sr, s.settings, s.wheel, s.bend);
+        v.mix(buffer, n, sr, s.settings, s.wheel, s.bend, s.bpm);
     const float gain = output(.01f * p[Level]);
+    const float trim = s.balance();
     for (int i = 0; i < n; ++i) {
       Pair a = buffer[i];
       a.add(s.stolen);
@@ -539,7 +617,8 @@ extern "C" void kotone_v1(void *memory, float *l, float *r, unsigned frames,
       s.stolen.m = tiny(s.stolen.m);
       s.stolen.s = tiny(s.stolen.s);
       s.master += s.smoothLevel * (gain - s.master);
-      a.scale(.093f * s.master);
+      s.trim += s.smoothLevel * (trim - s.trim);
+      a.scale(.093f * s.master * s.trim);
       *l++ = safety(a.m + a.s);
       *r++ = safety(a.m - a.s);
     }
