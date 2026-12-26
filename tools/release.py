@@ -130,8 +130,8 @@ def check_bank(path):
 CATEGORIES = {
     "Piano": "Pianos", "F308 Model": "Pianos", "D274": "Pianos",
     "Luce-Violin": "Strings", "Tutti": "Orchestral",
-    "Wire": "Plucks", "Frisbee Natural": "Plucks", "LumeReed": "Plucks",
-    "Frontline Direct": "Leads", "Ebon": "Bass", "Alloy": "Bass",
+    "Wire": "Plucks", "Ricochet": "Plucks", "LumeReed": "Plucks",
+    "Edge": "Leads", "Ebon": "Bass", "Alloy": "Bass",
     "Aeria": "Vocals", "Holler": "Vocals", "LumeGrove": "Pads",
     "Glass": "Bells", "Scatter": "Arps",
 }
@@ -142,7 +142,7 @@ CATEGORIES = {
 LOCAL_BANKS = {
     "piano/build_concert.py": "dev.luna5ama.piano",
     "piano/d274/D274.instrument.json": "org.kotone.study.steinway.d274.resonance.202612",
-    "pluck/frisbee/Frisbee Natural.instrument.json": "dev.luna5ama.frisbee",
+    "pluck/ricochet/Ricochet.instrument.json": "dev.luna5ama.frisbee",
 }
 
 
@@ -158,6 +158,10 @@ def reuse_banks(entries, archive, folder):
             name = LEVELS[key][0] + ".kotone"
             matches = [n for n in z.namelist()
                        if n.startswith("Kotone/Instruments/") and Path(n).name == name]
+            # Releases predating the rename used the original preset in the filename.
+            if not matches and name == "Ricochet.kotone":
+                matches = [n for n in z.namelist()
+                           if n.startswith("Kotone/Instruments/") and Path(n).name == "Frisbee Natural.kotone"]
             if len(matches) != 1:
                 raise ValueError(f"Expected exactly one {name} in {archive}")
             target = folder / name
@@ -287,7 +291,7 @@ def main():
         "--list", action="store_true", help="Show discovered build entries"
     )
     cli.add_argument("--reuse-banks", type=Path, metavar="ZIP",
-                     help="Use F308, D274 and Frisbee from a trusted Kotone release")
+                     help="Use F308, D274 and Ricochet from a trusted Kotone release")
     cli.add_argument("--out", type=Path, default=DEFAULT_ZIP)
     args = cli.parse_args()
     entries = list(discover(root / "instruments"))

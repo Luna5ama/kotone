@@ -33,6 +33,8 @@ def verify(output):
         for n in instruments:
             bank = json.loads(package.read(n))
             assert catalog[Path(n).name] == {"name": bank["name"], "presets": len(bank["presets"])}
+        assert "Kotone/Instruments/Plucks/Ricochet.kotone" in instruments
+        assert "Kotone/Instruments/Leads/Edge.kotone" in instruments
         template = json.loads(package.read("Kotone/Instruments/Bells/Glass.kotone"))
         assert any(name.endswith("LumeGrove.kotone") for name in instruments)
         assert any(name.endswith("LumeReed.kotone") for name in instruments)

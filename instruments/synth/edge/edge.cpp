@@ -1,4 +1,4 @@
-// Frontline lead. Phase-coherent unison per note, no recorded material.
+// Edge lead. Phase-coherent unison per note, no recorded material.
 // Amplitudes describe a smooth spectral envelope, independent of note timing.
 #include <cmath>
 namespace {
