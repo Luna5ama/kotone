@@ -35,8 +35,12 @@ static inline float sum(Vec v);
 #include "Keybed.h"
 #include "Wedge.h"
 #include "Articulation.h"
+#include "../UpperStrings.h"
+#include "../BassBridge.h"
 struct Voice {
   AfterRing ring;
+  UpperStrings upper;
+  BassBridge bassBridge;
   float definition;
   Wedge wedge;
   Keybed bed;
@@ -911,6 +915,9 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   v.shockLength = knock > 0 ? int(rate * .095f) : 0;
   v.punch = articulation * (.032f + .077f * vel) * (1 - .40f * treble);
   v.punch += profile.push * pressureRise * knock;
+  float bassRail = clamp((52.f - key) / 15.f, 0, 1) * definition;
+  v.punch *= 1.f - .35f * bassRail;
+  transient *= 1.f - .31f * bassRail;
   v.punchLoss = expf(-72.f / rate);
   // Four nominal velocity anchors associated with recorded dynamics.
   constexpr float anchors[4] = {20, 71, 98, 127};
@@ -1040,6 +1047,10 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   v.cushionLeft = 1.f;
   v.seatDepth = p[32] * seated * (1.003f - .127f * vel);
   v.seatDepth *= 1.f - .18f * definition * seated;
+  // Let the bridge carry a short interval between adjacent notes. Ease
+  // the first encounter with the damper, preserving its fully seated loss.
+  float overlap = definition * seated;
+  v.seatDepth *= 1.f - .67f * overlap;
   v.seatStep = 1.f - expf(-1.f / (.029f * p[7] * rate));
   for (int bank = 0; bank < 2; ++bank)
     v.axial[bank].start(key, rate, vel,
@@ -1057,11 +1068,25 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   v.bed.strike(key, rate, vel, sigma, hardness * (1.f - .24f * forte.depth),
                reference * knock, moment / impulse, soft, p[34], profile);
   float dTime = (natural + moment / impulse) / rate - .006f;
+  float shading = (.42f + .58f * clamp((key - 37.f) / 21.f, 0, 1)) *
+                  clamp((100.f - key) / 14.f, 0, 1);
+  v.bassBridge.strike(k.f0 * tensionRatio, rate, p[2],
+                      .54f * reference / v.gain * definition *
+                          expf(.07f * p[18]) * (1 - .3f * soft));
+  v.upper.strike(k, tensionRatio, p[1], rate, vel, moment / impulse,
+                 1.58f * reference / v.gain * impulse * definition * shading *
+                     (1 - .15f * forte.depth) * (1 - .5f * soft));
   v.ring.start(k, key, rate, tensionRatio, p[1], p[3], p[2], vel, sigma,
                v.skinSigma, reference / v.gain * definition, forte.depth, hi, t,
                dTime);
   // Low register overtones share the bass bridge. Return some of the
   // lower soundboard radiation without boosting subsonic resonances.
+  // Open up the narrow unisons while keeping zero spread and the
+  // measured tuning at unity. Leave the separately voiced treble intact.
+  float roll = definition * clamp((key - 34.f) / 13.f, 0, 1) *
+               clamp((78.f - key) / 11.f, 0, 1);
+  float spreadHz = p[3] + roll * 1.94f * p[3] * fmaxf(0.f, 1.f - p[3]) /
+                              (1.f + 1.94f * p[3]);
   float bodyGain = p[23] * .115129255f;
   int count = 0;
   float energy = 0, slowest = 0;
@@ -1081,7 +1106,7 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   for (int j = 0; j < k.count; j++) {
     const auto &m = poles[k.first + j];
     float f = tensionRatio *
-              (m.hz * sqrtf(1 + (p[1] - 1) * m.stiff) + (p[3] - 1) * m.split);
+              (m.hz * sqrtf(1 + (p[1] - 1) * m.stiff) + (spreadHz - 1) * m.split);
     if (m.order < 0)
       f = m.hz;
     if (f >= .46f * rate)
@@ -1150,6 +1175,29 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
       float support =
           clamp((key - 36) / 12.f, 0, 1) * clamp((79 - key) / 15.f, 0, 1);
       amp *= expf(bodyGain * (.74f * support) / (1 + .76f * q * q));
+    }
+    if (definition > 0 && m.order > 0) {
+      float low = clamp((56.f - key) / 12.f, 0, 1);
+      float root = clamp((270.f - f) / 155.f, 0, 1);
+      float q = f / 1100.f - 1100.f / f;
+      float high = clamp((f - 2750.f) / 3110.f, 0, 1);
+      float air =
+          m.order > 1
+              ? (.13f / (1 + 1.8f * q * q) +
+                 .63f * high * (1 - .06f * forte.depth) * (1 - .45f * treble))
+              : 0;
+      // Keep the wound strings' return centred on the lowest orders.
+      float wound = clamp((50.f - key) / 9.f, 0, 1);
+      float rasp = wound * clamp((f - 370.f) / 390.f, 0, 1);
+      float shortCourse = clamp((key - 69.f) / 13.f, 0, 1) *
+                          clamp((99.f - key) / 7.f, 0, 1);
+      float colour = m.order > 1 ? .46f * shortCourse *
+                                      clamp((6400.f - f) / 1800.f, 0, 1)
+                                : 0;
+      if (m.order > 1)
+        air += .19f * high;
+      amp *= expf(definition * (.56f * low * root - .19f * rasp +
+                                shading * air + colour));
     }
     woundRadiation(amp, m, key, f, cushion, winding, light);
     if (m.order == -1)
@@ -1488,8 +1536,17 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
       if (!v.closing)
         delayed *= edge;
       float closed = 1 - (1 - delayed) * pressure * pressure;
-      float loss = .677f + closed * (v.railLoss - .677f);
+      float firstLoss = .677f - .235f * v.definition *
+                                    clamp((v.key - 38.f) / 14.f, 0, 1) *
+                                    clamp((87.f - v.key) / 12.f, 0, 1);
+      float loss = firstLoss + closed * (v.railLoss - firstLoss);
       float rail = 1 - v.feltAmount * (1 - loss);
+      // Ease the first part of closure only. The final seated loss is
+      // unchanged, so repeated chords still clear between phrases.
+      // Count fractional contact too, including just above the pedal edge.
+      float contactTime = v.contactAge / sr;
+      rail *= 1 - .56f * v.definition *
+                      clamp((.25f - contactTime) / .14f, 0, 1);
       absorption[i] = strength * effective;
       attenuation[i] = 1 - absorption[i] * rail;
       if (v.seatDepth > 0.f && v.cushionLeft > 1.e-7f) {
@@ -1689,6 +1746,11 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
     ++v.age;
     float toneL = sum(L[i].lo + L[i].hi);
     float toneR = sum(R[i].lo + R[i].hi);
+    if (v.bassBridge.drive > 0.f)
+      v.bassBridge.add(v.age <= v.contacts ? v.force[v.age - 1] : 0.f,
+                       toneL, toneR);
+    if (v.upper.left)
+      v.upper.add(toneL, toneR);
     if (v.ring.remaining)
       v.ring.add(v.age <= v.contacts ? v.force[v.age - 1] : 0.f, toneL, toneR);
     if (v.padDepth > 0.f)

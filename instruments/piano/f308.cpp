@@ -30,7 +30,7 @@ static inline float sum(Vec v) { return (v[0] + v[1]) + (v[2] + v[3]); }
 struct Rim {
   struct Row {
     Modes x, y, c, s, impact, load, side;
-  } row[3];
+  } row[4];
   int left, fade;
   float contact, step, follow, fall;
 
@@ -48,14 +48,20 @@ struct Rim {
     step = 1 - expf(-1 / (sr * (.000255f - .000104f * velocity)));
     follow = 1;
     fall = expf(-1 / (sr * .029f));
-    constexpr float modes[3][8] = {
+    // The local bending front has a shorter lifetime than the whole rim.
+    // Its modes overlap the highest plate modes and take their initial
+    // momentum directly from the hammer, before the slow rim deflection.
+    constexpr float modes[4][8] = {
         {94, 126, 149, 194, 236, 284, 352, 402},
         {453, 521, 597, 667, 755, 828, 941, 1011},
-        {1137, 1231, 1396, 1532, 1790, 1983, 2198, 2480}};
+        {1137, 1231, 1396, 1532, 1790, 1983, 2198, 2480},
+        {1864, 2127, 2385, 2672, 3017, 3376, 3811, 4280}};
+    float compression = velocity * (.68f + .32f * velocity);
     float weight[] = {.29f * (1 - .26f * treble),
-                      .34f * (.82f + .35f * velocity),
-                      .135f * (.34f + .96f * velocity + .76f * treble)};
-    for (int r = 0; r < 3; ++r) {
+                      .37f * (.82f + .35f * velocity),
+                      .17f * (.34f + .96f * velocity + .76f * treble),
+                      (.055f + .205f * compression) * (1 - .24f * treble)};
+    for (int r = 0; r < 4; ++r) {
       auto &a = row[r];
       a.x = a.y = Modes(0);
       for (int i = 0; i < 8; ++i) {
@@ -66,6 +72,8 @@ struct Rim {
         float hz = modes[r][i] * (1 + .011f * shape);
         float angle = Tau * hz / sr;
         float loss = (39 + .020f * hz) * (1 + .13f * cosf(phase));
+        if (r == 3)
+          loss *= 1.52f;
         float radius = expf(-loss / sr);
         a.c[i] = radius * cosf(angle);
         a.s[i] = radius * sinf(angle);
@@ -85,8 +93,12 @@ struct Rim {
     float drive = follow * motion;
     follow *= fall;
     Modes mid = 0, side = 0;
-    for (auto &a : row) {
-      Modes x = a.x + contact * a.impact + drive * a.load;
+    for (int r = 0; r < 4; ++r) {
+      auto &a = row[r];
+      // Continue to excite the same modes from the outgoing string
+      // after the felt separates. There is no second onset trigger.
+      float pressure = r == 3 ? .69f * force + .31f * contact : contact;
+      Modes x = a.x + pressure * a.impact + drive * a.load;
       a.x = a.c * x - a.s * a.y;
       a.y = a.c * a.y + a.s * x;
       mid += a.y;
@@ -199,8 +211,14 @@ struct Extension {
 };
 #endif
 
+#ifdef F308_DIRECT
+#include "UpperStrings.h"
+#include "BassBridge.h"
+#endif
 struct Voice {
 #ifdef F308_DIRECT
+  UpperStrings upper;
+  BassBridge bassBridge;
   Extension extension;
 #endif
   Rim rim;
@@ -542,7 +560,8 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   // Only part of the key-to-string latency is free hammer travel.
   float stroke = Direct ? sqrtf(1.f - .70f * p[23]) : 1.f;
   volume *= stroke;
-  float flight = rate * (travel + coeff(6)) * p[12];
+  float bass = Direct ? clamp((54.f - key) / 18.f, 0, 1) : 0;
+  float flight = rate * (travel + coeff(6) - .0016f * bass) * p[12];
   v.lag =
       int(fmaxf(0, flight * (1.f - .50f * (1.f - stroke)) - v.contacts / 2));
   v.travel = v.lag;
@@ -561,14 +580,14 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
     float keyboard = 1.f - .32f * clamp((key - 52) / 37.f, 0, 1);
     float playing = .75f + .25f * clamp((speed - 18) / 32.f, 0, 1);
     clarity = p[22] * keyboard * playing * (1 - .46f * soft);
-    v.relief = (cushion > 0 || clarity != 0) ? int(rate * .055f) : 0;
+    v.relief = int(rate * .055f);
     // Give the long, heavy wound courses more time to load the bridge.
     // Keep their initial low thump behind the resolved contact partials.
     float plain = clamp((key - 33) / 24.f, 0, 1);
     float surface = clamp(.16f + .36f * clarity, 0, 1);
-    rapid = .82f + plain * (.27f + .68f * surface);
-    v.coating = .83f - .14f * plain - .16f * plain * surface;
-    v.frontStep = expf(-1 / (rate * (.00343f + .00132f * (1 - vel)) *
+    rapid = .82f + plain * (.27f + .68f * surface) + .32f * bass;
+    v.coating = .83f - .14f * plain - .16f * plain * surface - .15f * bass;
+    v.frontStep = expf(-1 / (rate * (.00321f + .00128f * (1 - vel)) *
                              (1 - .35f * plain * surface)));
 #ifdef F308_DIRECT
     const auto &radiated = pressureAtKey[key - 21];
@@ -609,16 +628,29 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   int natural = int(rate * (travel + coeff(6)) - v.contacts / 2);
   float dTime = (natural + moment / impulse) / rate - .006f;
 #ifdef F308_DIRECT
+  float shading = (.31f + .69f * clamp((key - 36.f) / 20.f, 0, 1)) *
+                  clamp((101.f - key) / 18.f, 0, 1);
+  v.bassBridge.strike(k.f0 * tensionRatio, rate, p[2],
+                      .76f * loud * volume / v.gain * (1 - .3f * soft));
+  v.upper.strike(k, tensionRatio, p[1], rate, vel, moment / impulse,
+                 loud * volume / v.gain * impulse * shading *
+                     (1.39f + .30f * clarity) * (1 - .43f * cushion) *
+                     (1 - .5f * soft));
   v.extension.lifetime = 0;
   v.extension.start(k, key, rate, tensionRatio, p[1], p[3], p[2],
                     1.41421356f * loud * volume * p[21] * (1 - .42f * soft), hi,
                     t, sigma, dTime);
 #endif
+  float spread = p[3];
+  if (Direct)
+    spread += 2.f * spread * fmaxf(0.f, 1.f - spread) / (1.f + 2.f * spread) *
+              clamp((key - 32.f) / 14.f, 0, 1) *
+              clamp((86.f - key) / 17.f, 0, 1);
   int count = 0;
   for (int j = 0; j < k.count; j++) {
     const auto &m = poles[k.first + j];
     float f = tensionRatio *
-              (m.hz * sqrtf(1 + (p[1] - 1) * m.stiff) + (p[3] - 1) * m.split);
+              (m.hz * sqrtf(1 + (p[1] - 1) * m.stiff) + (spread - 1) * m.split);
     if (f >= .46f * rate)
       continue;
     float angle = Tau * f / rate;
@@ -661,6 +693,44 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
                   .62f * offAxis * directivity);
       g.prompt[lane] = 1 - expf(-cover * (.435f + .25f * fast) +
                                 edge * (.615f + .10f * fast));
+      // Give the bottom courses more fundamental and carry the first
+      // partial into the middle register, without raising the whole note.
+      float root = clamp((545.f - f) / 230.f, 0, 1);
+      float body = m.order == 1 ? .29f + .12f * bass : .19f * bass;
+      amp *= expf(root * body);
+      // Cap the prompt contribution of prominent upper modes relative
+      // to this key's calibrated pressure. The slower string remains.
+      if (m.order > 1 && f > 1450.f) {
+        float power = m.l * m.l + m.r * m.r + m.ql * m.ql + m.qr * m.qr;
+        float relative = amp * v.gain / fmaxf(1.e-9f, volume * loud);
+        float ratio = relative * relative * power *
+                      (5.f + 116.f * lift * lift + 2750.f * sharp);
+        float edgeLoss = (.12f + .62f * ratio / (1.f + ratio)) *
+                         clamp((f - 1450.f) / 1250.f, 0, 1);
+        g.prompt[lane] += (1 - g.prompt[lane]) * edgeLoss;
+        amp *= 1 - .20f * edgeLoss;
+      }
+      // Bring the pitched strike forward with the rim. Scale the remaining
+      // prompt response so the upper-mode restraint still applies. The
+      // existing 55 ms envelope leaves the sustained string unchanged.
+      float presence = clamp((f - 490.f) / 1190.f, 0, 1);
+      float taper = clamp((4900.f - f) / 2050.f, 0, 1);
+      float tap = (.055f + .32f * presence) * taper *
+                  (.61f + .55f * vel) * (1 - .38f * soft);
+      g.prompt[lane] -= (1 - g.prompt[lane]) * tap;
+      // Let the fundamental and low orders bloom behind the hammer.
+      // Compensate the prompt path to preserve the initial contact.
+      float fill = .30f * clamp((690.f - f) / 295.f, 0, 1) +
+                   .35f * clamp((246.f - f) / 106.f, 0, 1);
+      if (m.order > 1) {
+        float q = f / 840.f - 840.f / f;
+        fill += .19f * clamp((82.f - key) / 12.f, 0, 1) / (1 + q * q);
+        fill += .48f * clamp((key - 68.f) / 13.f, 0, 1) *
+                clamp((101.f - key) / 8.f, 0, 1) *
+                clamp((6500.f - f) / 1800.f, 0, 1);
+      }
+      amp *= expf(fill);
+      g.prompt[lane] = 1 - (1 - g.prompt[lane]) * expf(-.84f * fill);
       // Finite damper width preferentially absorbs higher derivatives of
       // string displacement. Use the order as well as the acoustic frequency.
       float n = float(m.order - 1);
@@ -872,8 +942,16 @@ static bool closeDamper(Voice &v, Action &action, int start, int frames,
                    .325f * clamp(elapsed * 9, 0, 1);
     float seating = .91f + .41f * clamp((v.key - 28) / 28.f, 0, 1);
     work[i] = rate * absorb * v.damper;
-    if (Direct)
-      work[i] *= seating * damped;
+    if (Direct) {
+      float bass = clamp((55.f - v.key) / 14.f, 0, 1);
+      // A soft first touch gives way to firm seating. Let the wound
+      // courses carry longer, but clear the tenor before the room tail.
+      float closure = 1 - (.56f + .13f * bass) *
+                              clamp((.26f - elapsed) / .16f, 0, 1);
+      closure += .13f * (1 - bass) * clamp((elapsed - .20f) / .08f, 0, 1) *
+                 clamp((.49f - elapsed) / .09f, 0, 1);
+      work[i] *= seating * damped * closure;
+    }
   }
   return true;
 }
@@ -1009,8 +1087,17 @@ static void render(Voice &v, StringGroup *strings, Action &action, float *left,
       v.contactTone =
           fabsf(v.contactTone) > 1.e-15f ? v.contactTone * v.contactDecay : 0;
     ++v.age;
-    v.lastL = gain * sum(L[i].lo + L[i].hi);
-    v.lastR = gain * sum(R[i].lo + R[i].hi);
+    float toneL = sum(L[i].lo + L[i].hi);
+    float toneR = sum(R[i].lo + R[i].hi);
+#ifdef F308_DIRECT
+    if (v.bassBridge.drive > 0.f)
+      v.bassBridge.add(v.age <= v.contacts ? v.force[v.age - 1] : 0.f,
+                       toneL, toneR);
+    if (v.upper.left)
+      v.upper.add(toneL, toneR);
+#endif
+    v.lastL = gain * toneL;
+    v.lastR = gain * toneR;
     if (v.rim.left > 0)
       v.rim.ring(v.age <= v.contacts ? v.force[v.age - 1] : 0,
                  .5f * (v.lastL + v.lastR), v.lastL, v.lastR);
