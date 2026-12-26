@@ -3,11 +3,15 @@
 import argparse
 import json
 import struct
+import sys
 from pathlib import Path
 
 import f308_music as music
 import numpy as np
 from pedalboard import load_plugin
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from bank import read_bank, read_state
 
 ROOT = Path(__file__).resolve().parents[1]
 VST = ROOT / "build/dist/Kotone.vst3"
@@ -17,7 +21,7 @@ SR = 48000
 def make(path, preset=0, overrides=None, vst=VST):
     """Send the same state structure that Kotone stores inside a project."""
     p = load_plugin(str(vst.resolve()))
-    pack = json.loads(path.read_text(encoding="utf8"))
+    pack = read_bank(path, hex_strings=True)
     knobs = pack["presets"][preset]["values"] | (overrides or {})
     if set(knobs) != {c["id"] for c in pack["controls"]}:
         raise ValueError("Unknown or missing instrument control")
@@ -38,7 +42,7 @@ def make(path, preset=0, overrides=None, vst=VST):
         + b
         + struct.pack("<4sI4sQQ4sQQ", b"List", 2, b"Comp", 48, len(b), b"Cont", size, 0)
     )
-    readback = json.loads(p.preset_data[52:-48])
+    readback = read_state(p.preset_data[52:-48])
     if readback["pack"]["modules"] != pack["modules"]:
         raise ValueError("VST3 did not accept the instrument")
     if readback["preset"] != preset or not np.allclose(

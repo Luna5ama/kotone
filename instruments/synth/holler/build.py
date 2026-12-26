@@ -23,7 +23,7 @@ PANEL = [
     ("crowd", "叠唱  Crowd", "增加三条起音、音高与口型各自变化的伴唱。"),
     ("drift", "颤动  Drift", "增加声带细微的不规则起伏和松弛感。"),
     ("release", "收音  Release", "松键后气流停止的速度。延音踏板可延迟收音。"),
-    ("space", "回响  Space", "柔和的早期反射与扩散混响。外接混响时可归零。"),
+    ("space", "回响  Space", "柔和的早期反射与扩散混响。归零关闭。"),
     ("tail", "余响  Tail", "空间的衰减时间。"),
     ("width", "宽度  Width", "左右声部与反射的分离程度。归零为单声道。"),
     ("level", "音量  Level", "输出增益。50 为基准，100 增加约 12 dB。"),
@@ -37,7 +37,7 @@ PANEL = [
 # Scoop, length, vowel, push, air, crowd, drift, release, space, tail, width, level, echo
 INTRO = (68, 50, 39, 52, 33, 66, 36, 54, 88, 76, 70, 50)
 BANK = [
-    ("call", "远呼  ·  Intro Call", (*INTRO, 0)),
+    ("call", "远呼  ·  Distant Call", (*INTRO, 0)),
     ("close", "近声  ·  Dry Call", (68, 50, 39, 52, 33, 66, 36, 54, 0, 53, 70, 50, 0)),
     ("short", "短喊  ·  Uh", (48, 24, 67, 68, 41, 51, 43, 23, 27, 30, 59, 47, 0)),
     ("round", "圆口  ·  Woo", (80, 61, 21, 43, 21, 34, 44, 55, 55, 60, 71, 51, 0)),

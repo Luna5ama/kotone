@@ -14,10 +14,14 @@ import socket
 import subprocess
 import time
 import winreg
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from bank import read_bank
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = ROOT / "build/host/Release/check.exe"
@@ -211,7 +215,7 @@ def run(panel, work, shots):
     expect(box).to_have_value(initial)
 
     # A control with labelled steps moves from label to label.
-    data = json.loads((work / "Glass.kotone").read_text(encoding="utf8"))
+    data = read_bank((work / "Glass.kotone"), hex_strings=True)
     names = ["1/4", "1/8", "1/16", "1/32"]
     data["controls"][0] |= {"type": "steps", "steps": names, "min": 0, "max": 3, "default": 2}
     for item in data["presets"]:
@@ -254,7 +258,7 @@ def run(panel, work, shots):
     expect(badge[1]).to_have_text(before[0])
 
     # The followed file changes on disk, then becomes another instrument.
-    data = json.loads((work / "Glass.kotone").read_text(encoding="utf8"))
+    data = read_bank((work / "Glass.kotone"), hex_strings=True)
     data["name"] = "Glass edited"
     assert panel.tell("park") == "parked"
     (work / "Glass.kotone").write_text(json.dumps(data), encoding="utf8")

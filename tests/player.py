@@ -5,10 +5,14 @@ import json
 import subprocess
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import sys
 from pathlib import Path
 from threading import Thread
 
 from playwright.sync_api import sync_playwright
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from bank import read_bank
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "build/web"
@@ -58,10 +62,10 @@ def check_factory(page):
         path = ROOT / "build/dist" / (name + ".kotone")
         if not path.is_file():
             continue
-        desktop = json.loads(path.read_bytes())
+        desktop = read_bank(path)
         for module in desktop["modules"].values():
             module["bitcode"] = {}
-        assert desktop == json.loads((WEB / path.name).read_bytes()), name
+        assert desktop == read_bank((WEB / path.name)), name
         page.locator("#instruments button").filter(has_text=title).first.click()
         page.wait_for_function(
             """([title, preset]) => document.querySelector('#instrumentName').textContent === title
@@ -88,7 +92,7 @@ def check_factory(page):
             """async file => {
             const {loadInstrument} = await import("./kotone.js");
             const ctx = new OfflineAudioContext(2, 48000 * 4, 48000);
-            const synth = await loadInstrument(ctx, await (await fetch(file)).json());
+            const synth = await loadInstrument(ctx, await (await fetch(file)).arrayBuffer());
             synth.node.connect(ctx.destination);
             synth.note(64, .8, .1);
             synth.note(64, .7, .24);

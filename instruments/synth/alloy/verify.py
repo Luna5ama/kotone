@@ -11,6 +11,9 @@ import numpy as np
 from mido import Message
 from pedalboard import load_plugin
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from bank import read_bank, write_bank
+
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 import f308
@@ -122,7 +125,7 @@ def automation(args, folder):
 
 
 def verify(args, folder):
-    bank = json.loads(args.package.read_bytes())
+    bank = read_bank(args.package)
     assert bank["instrumentId"] == "music.alloy.drop-midbass.20261225"
     assert [p["id"] for p in bank["presets"]] == [
         "drop",
@@ -372,7 +375,7 @@ def verify(args, folder):
     # Use the same VST process API with and without the native module.
     bank["modules"]["alloy"]["bitcode"] = {}
     wasm = folder / "Wasm.kotone"
-    wasm.write_text(json.dumps(bank), encoding="utf-8")
+    write_bank(bank, wasm)
     references = {}
     for path in (args.package, wasm):
         state = folder / "test.state"

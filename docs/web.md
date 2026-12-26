@@ -59,7 +59,7 @@ export async function playGlass() {
     await context.resume();
     const response = await fetch("/Glass.kotone");
     if (!response.ok) throw new Error("Cannot load Glass");
-    const synth = await loadInstrument(context, await response.text(), "bell");
+    const synth = await loadInstrument(context, await response.arrayBuffer(), "bell");
     synth.node.connect(context.destination);
     const start = context.currentTime + 0.05;
     synth.control("tone", 80, start);
@@ -73,11 +73,11 @@ export async function playGlass() {
 }
 ```
 
-本地 File 可直接用 `await file.text()` 代替网络请求。只载入可信乐器。Wasm 模块不允许导入宿主函数，但本引擎没有为单个模块设置运算限额。
+本地 File 可直接用 `await file.arrayBuffer()` 代替网络请求。只载入可信乐器。Wasm 模块不允许导入宿主函数，但本引擎没有为单个模块设置运算限额。
 
 ## 调用约定
 
-- `await loadInstrument(context, source, presetId?)` 接受包的 JSON 文本或已解析对象，省略预设 ID 时取 defaultPreset。返回 name、controls、presets、preset 和双声道 AudioWorkletNode（node），由调用方连接输出。
+- `await loadInstrument(context, source, presetId?)` 接受 ZIP 或旧 JSON 的 ArrayBuffer、Uint8Array，也兼容旧 JSON 文本和对象。省略预设 ID 时取 defaultPreset。需要预览元数据时，先用 `await readInstrument(source)`，再把返回的原对象传给 loadInstrument。ZIP 解压需要浏览器支持 `DecompressionStream("deflate-raw")`。返回 name、controls、presets、preset 和双声道 AudioWorkletNode（node），由调用方连接输出。
 - `note(key, velocity, when?, live = false)` 使用 MIDI 键号 0–127 和力度 0–1。力度为 0 表示松键。可用 `control(id, value, when?)` 设置控件实际值，范围由 min 和 max 指定。
 - 同一个键同时来自乐谱和实时输入时，实时输入传 `live = true`，两边都松开才结束该音。`reset()` 清除声音和预排事件并保留旋钮，适用于跳转。传入 `reset(when)` 时在指定采样点重置乐谱声音，保留实时按键与之后预排的事件，可用于循环。
 - `sustain(value, when?)`、`modulation(value, when?)` 接受 0–1，`bend(value, when?)` 接受 −1 至 1，`tempo(bpm, when?)` 接受正数。具体响应取决于乐器。

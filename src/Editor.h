@@ -446,8 +446,9 @@ struct Panel : std::enable_shared_from_this<Panel> {
       if (path.empty())
         return;
       auto file = utf8(path.wstring());
+      auto bytes = s->current->single().encode();
       std::ofstream dest(path, std::ios::binary);
-      dest << s->current->single().dump();
+      dest << bytes;
       dest.close();
       if (dest.good())
         send({{"type", "exported"}, {"file", file}});
@@ -473,7 +474,7 @@ struct Panel : std::enable_shared_from_this<Panel> {
     } else if (type == "preset" || type == "rebind") {
       try {
         if (type == "preset")
-          s->change(s->current->pack, m.at("index"));
+          s->change(s->current->bank(), m.at("index"));
         else
           s->rebind(m.at("index"), m.at("slot"));
         s->error = nullptr;

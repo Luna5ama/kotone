@@ -1,13 +1,15 @@
 """Original 128 BPM midbass phrase for Ebon, through the VST3."""
 
 import argparse
-import json
 import subprocess
 import sys
 from pathlib import Path
 
 import numpy as np
 from mido import Message, MetaMessage, MidiFile, MidiTrack
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from bank import read_bank
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
@@ -92,7 +94,7 @@ def main():
     for name, (events, _) in phrases.items():
         write_midi(args.out / (name + ".mid"), events)
     takes = []
-    presets = json.loads(args.package.read_bytes())["presets"]
+    presets = read_bank(args.package)["presets"]
     for i, preset in enumerate(presets):
         phrase = phrases["Slides" if preset["values"]["glide"] else "Eighths"]
         takes.append(f308.render(f308.make(args.package, i, vst=args.vst), phrase))

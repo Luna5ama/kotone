@@ -12,8 +12,12 @@ import statistics
 import struct
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from bank import read_bank
 
 ROOT = Path(__file__).resolve().parents[1]
 RATE = 48000
@@ -60,7 +64,7 @@ def scores(folder, seconds):
 
 
 def state(path, package):
-    data = json.loads(package.read_bytes())
+    data = read_bank(package, hex_strings=True)
     presets = data["presets"]
     i = next(i for i, p in enumerate(presets) if p["id"] == data["defaultPreset"])
     values = [0.0] * 256

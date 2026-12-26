@@ -61,6 +61,7 @@ inline std::string decodeHex(const std::string &hex) {
     bytes[i] = char(digit(hex[2 * i]) * 16 + digit(hex[2 * i + 1]));
   return bytes;
 }
+#include "Bank.h"
 struct Module {
   Ptr jit = nullptr;
   Render render = nullptr;
@@ -69,7 +70,7 @@ struct Module {
       if (auto err = API(OrcDisposeLLJIT, Ptr, Ptr)(jit))
         API(ConsumeError, void, Ptr)(err);
   }
-  void compile(const std::string &hex, bool portable) {
+  void compile(const std::string &bc, bool portable) {
     static std::once_flag init;
     std::call_once(init, [] {
       API(InitializeX86TargetInfo, void)();
@@ -77,8 +78,7 @@ struct Module {
       API(InitializeX86TargetMC, void)();
       API(InitializeX86AsmPrinter, void)();
     });
-    require(hex.starts_with("4243c0de"));
-    auto bc = decodeHex(hex);
+    require(bc.starts_with("BC\xc0\xde"));
     checked(API(OrcCreateLLJIT, Ptr, Ptr *, Ptr)(&jit, nullptr));
     auto raw = API(ContextCreate, Ptr)();
     // LLVM's default bitcode diagnostic handler can terminate the process
@@ -158,6 +158,9 @@ struct Control {
 using Slots = std::array<std::string, Num>;
 struct Runtime {
   Json pack;
+  std::shared_ptr<const std::string> archive;
+  Bank bank() const { return {pack, archive}; }
+  std::string wasmBytes;
   Slots bindings{};
   std::array<std::atomic<double>, Num * 2> values{};
   std::vector<Control> controls;
@@ -175,7 +178,7 @@ struct Runtime {
       memset(state->bytes, 0, ArenaSize);
   }
   std::string moduleKey;
-  static std::shared_ptr<Module> cached(const std::string &hex, bool portable) {
+  static std::shared_ptr<Module> cached(const std::string &bc, bool portable) {
     // All cache access is on the loader thread. Keep the live ORC sessions,
     // never the mutable instrument state, for the eight latest variants.
     struct Item {
@@ -187,21 +190,32 @@ struct Runtime {
     static std::deque<Item> cache;
     std::lock_guard lock(guard);
     for (auto i = cache.begin(); i != cache.end(); ++i)
-      if (i->portable == portable && i->key == hex) {
+      if (i->portable == portable && i->key == bc) {
         auto result = i->code;
         std::rotate(cache.begin(), i, i + 1);
         return result;
       }
     auto code = std::make_shared<Module>();
-    code->compile(hex, portable);
-    cache.push_front({hex, portable, code});
+    code->compile(bc, portable);
+    cache.push_front({bc, portable, code});
     if (cache.size() > 8)
       cache.pop_back();
     return code;
   }
-  void prepare(Json data, int index, const Slots &old, Runtime *prev = nullptr,
+  void prepare(Bank data, int index, const Slots &old, Runtime *prev = nullptr,
                bool follow = false) {
-    pack = std::move(data);
+    pack = std::move(data.manifest);
+    archive = std::move(data.archive);
+    std::unique_ptr<ZipReader> reader;
+    if (archive)
+      reader = std::make_unique<ZipReader>(*archive);
+    auto bytes = [&](const Json &ref) {
+      auto &s = ref.get_ref<const std::string &>();
+      if (!reader)
+        return decodeHex(s);
+      require(s.starts_with("modules/"));
+      return reader->read(s);
+    };
     preset = index;
     bindings = old;
     constexpr Text target = "x86_64-pc-windows-msvc";
@@ -219,8 +233,9 @@ struct Runtime {
         auto &binary = modules.at(item.at("id").get<std::string>())
                            .at("wasm")
                            .get_ref<const std::string &>();
-        require(binary.size() > 16 && binary.size() % 2 == 0 &&
-                binary.starts_with("0061736d01000000"));
+        if (!reader)
+          require(binary.size() > 16 && binary.size() % 2 == 0 &&
+                  binary.starts_with("0061736d01000000"));
       }
     }
     auto instrument = pack.at("instrumentId").get<std::string>();
@@ -273,29 +288,26 @@ struct Runtime {
     auto &payload = pack.at("modules").at(moduleKey);
     bool portable = pack.at("dsp").value("portableEntry", false);
     if (legacy) {
-      code = cached(payload.get_ref<const std::string &>(), portable);
+      code = cached(bytes(payload), portable);
     } else {
-      auto &binary = payload.at("wasm").get_ref<const std::string &>();
       auto &structures = pack.at("structures");
       require(std::any_of(structures.begin(), structures.end(),
                           [&](auto &s) { return s.at("id") == moduleKey; }));
       if (payload.contains("bitcode") &&
           payload.at("bitcode").contains(target)) {
         try {
-          code = cached(
-              payload.at("bitcode").at(target).get_ref<const std::string &>(),
-              portable);
+          code = cached(bytes(payload.at("bitcode").at(target)), portable);
         } catch (const std::exception &) {
           // A missing LLVM installation or incompatible optional module
           // must not prevent a portable instrument from opening.
         }
       }
       if (!code) {
+        wasmBytes = bytes(payload.at("wasm"));
         WasmVoice::Compiled previous;
-        if (prev && prev->wasm &&
-            prev->pack.at("modules").at(prev->moduleKey).at("wasm") == binary)
+        if (prev && prev->wasm && prev->wasmBytes == wasmBytes)
           previous = prev->wasm->module;
-        wasm = std::make_unique<WasmVoice>(binary, std::move(previous));
+        wasm = std::make_unique<WasmVoice>(wasmBytes, std::move(previous));
       }
     }
     if (code)
@@ -313,14 +325,14 @@ struct Runtime {
     else
       code->render(state->bytes, l, r, frames, rate, knobs, key, hz, vel);
   }
-  Json snapshot() {
+  std::string snapshot() {
     Json v = Json::array();
     for (auto &x : values)
       v.push_back(x.load());
-    return {
-        {"pack", pack}, {"preset", preset}, {"slots", bindings}, {"values", v}};
+    Json meta = {{"preset", preset}, {"slots", bindings}, {"values", v}};
+    return bank().encode(&meta);
   }
-  Json single() {
+  Bank single() {
     auto data = pack;
     auto p = data.at("presets").at(preset);
     for (auto &c : controls)
@@ -332,6 +344,6 @@ struct Runtime {
     auto &structures = data["structures"];
     std::erase_if(structures.get_ref<Json::array_t &>(),
                   [&](auto &x) { return x.at("id") != moduleKey; });
-    return data;
+    return {std::move(data), archive};
   }
 };

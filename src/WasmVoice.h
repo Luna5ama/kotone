@@ -41,11 +41,10 @@ struct WasmVoice {
     throw std::runtime_error(reason);
   }
 
-  explicit WasmVoice(const std::string &hex, Compiled previous) {
+  explicit WasmVoice(const std::string &binary, Compiled previous) {
     if (previous)
       module = std::move(previous);
     else {
-      auto binary = decodeHex(hex);
       wasmtime_module_t *compiled = nullptr;
       check(wasmtime_module_new(engine(), (const uint8_t *)binary.data(),
                                 binary.size(), &compiled));

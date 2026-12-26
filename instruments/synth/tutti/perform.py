@@ -1,7 +1,6 @@
 """Original 150 BPM MIDI and VST3 performances for Tutti."""
 
 import argparse
-import json
 import subprocess
 import sys
 from pathlib import Path
@@ -9,6 +8,9 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 from mido import MetaMessage, MidiFile, MidiTrack
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from bank import read_bank
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
@@ -157,7 +159,7 @@ def main():
         print("Upstroke", stats)
         write_wav(out / "Upstroke.wav", audio, 10 ** ((-1.6 - stats["dbtp"]) / 20))
         samples = []
-        bank = json.loads(args.package.read_bytes())
+        bank = read_bank(args.package)
         peak = -100
         for i, preset in enumerate(bank["presets"]):
             audio, stats = play(i, test)

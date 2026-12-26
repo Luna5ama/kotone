@@ -1,7 +1,6 @@
 """Export an editable single-key exercise and audition the actual VST3."""
 
 import argparse
-import json
 import subprocess
 import sys
 from pathlib import Path
@@ -9,6 +8,9 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 from mido import MetaMessage, MidiFile, MidiTrack
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from bank import read_bank
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
@@ -73,7 +75,7 @@ def test_keys(path):
 def run(args, tmp):
     args.out.mkdir(parents=True, exist_ok=True)
     perf = test_keys(args.out / "Holler - Three Calls.mid")
-    bank = json.loads(args.package.read_bytes())
+    bank = read_bank(args.package)
     state, raw = tmp / "voice.state", tmp / "render.f32"
 
     def render(index, score):

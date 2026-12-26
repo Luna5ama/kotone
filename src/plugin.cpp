@@ -88,7 +88,10 @@ struct Instrument {
   };
   explicit Instrument(const clap_host_t *h) : host(h) {
     current = std::make_unique<Runtime>();
-    current->prepare(Json::parse(initial), 0, {});
+    current->prepare(
+        Bank::parse(std::string(reinterpret_cast<const char *>(initial),
+                                sizeof initial)),
+        0, {});
     active = current.get();
   }
   void install(std::unique_ptr<Runtime> next) {
@@ -115,13 +118,13 @@ struct Instrument {
     else
       slots[target] = src.identity;
     auto next = std::make_unique<Runtime>();
-    next->prepare(old.pack, old.preset, slots, &old);
+    next->prepare(old.bank(), old.preset, slots, &old);
     for (size_t i = 0; i < old.controls.size(); ++i)
       next->values[next->controls[i].slot] =
           old.values[old.controls[i].slot].load();
     install(std::move(next));
   }
-  void change(Json pack, int index, bool follow = false) {
+  void change(Bank pack, int index, bool follow = false) {
     auto r = std::make_unique<Runtime>();
     r->prepare(std::move(pack), index, current->bindings, current.get(),
                follow);
@@ -133,7 +136,8 @@ struct Instrument {
     if (!file)
       throw fs::filesystem_error(
           "Unreadable", std::make_error_code(std::errc::permission_denied));
-    Json data = Json::parse(file);
+    auto bank = Bank::load(file);
+    auto &data = bank.manifest;
     auto id = data.at("defaultPreset");
     if (follow) {
       if (data.at("instrumentId") != current->pack.at("instrumentId"))
@@ -146,7 +150,7 @@ struct Instrument {
         break;
       ++i;
     }
-    change(std::move(data), i, follow);
+    change(std::move(bank), i, follow);
     source = path;
     stamp = time;
     origin = "file";
@@ -361,7 +365,7 @@ const clap_plugin_state_t state = {
     [](Plugin p, const clap_ostream_t *stream) {
       try {
         Instrument::Read read(*obj(p));
-        auto data = read.data->snapshot().dump();
+        auto data = read.data->snapshot();
         uint32_t n = uint32_t(data.size());
         data.insert(0, (char *)&n, 4);
         size_t offset = 0;
@@ -389,13 +393,14 @@ const clap_plugin_state_t state = {
         };
         uint32_t size;
         take((char *)&size, 4);
-        require(size <= 64 * 1024 * 1024);
+        require(size <= BankLimit);
         std::string data(size, 0);
         take(data.data(), size);
-        auto snap = Json::parse(data);
+        Json snap;
+        auto bank = Bank::parse(std::move(data), &snap);
         auto s = obj(p);
         auto rt = std::make_unique<Runtime>();
-        rt->prepare(snap.at("pack"), snap.at("preset"),
+        rt->prepare(std::move(bank), snap.at("preset"),
                     snap.at("slots").get<Slots>(), s->current.get());
         for (int i = 0; i < Num * 2; i++) {
           double v = snap.at("values").at(i);

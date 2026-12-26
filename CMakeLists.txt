@@ -79,3 +79,18 @@ foreach(target Kotone_vst3 Kotone_clap check)
     target_sources(${target} PRIVATE "${CMAKE_BINARY_DIR}/editor.rc")
   endif()
 endforeach()
+
+# Static ZIP reader/writer for instrument packages and single-preset exports.
+set(MINIZ_DIR "${CMAKE_BINARY_DIR}/miniz-3.1.0")
+if(NOT EXISTS "${MINIZ_DIR}/miniz.c")
+  file(DOWNLOAD https://codeload.github.com/richgel999/miniz/zip/refs/tags/3.1.0
+       "${CMAKE_BINARY_DIR}/miniz-3.1.0.zip" TLS_VERIFY ON
+       EXPECTED_HASH SHA256=89ce8fc6012b1f48407bb1422dd75701bb639e00fc235090cd8b47283fe6197b)
+  file(ARCHIVE_EXTRACT INPUT "${CMAKE_BINARY_DIR}/miniz-3.1.0.zip" DESTINATION "${CMAKE_BINARY_DIR}")
+endif()
+file(CONFIGURE OUTPUT "${MINIZ_DIR}/miniz_export.h" CONTENT "#define MINIZ_EXPORT\n")
+add_library(kotone_zip STATIC "${MINIZ_DIR}/miniz.c" "${MINIZ_DIR}/miniz_zip.c"
+    "${MINIZ_DIR}/miniz_tinfl.c" "${MINIZ_DIR}/miniz_tdef.c")
+target_include_directories(kotone_zip SYSTEM PUBLIC "${MINIZ_DIR}")
+target_compile_definitions(kotone_zip PUBLIC MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
+target_link_libraries(voice INTERFACE kotone_zip)

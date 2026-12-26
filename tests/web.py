@@ -20,7 +20,7 @@ def main():
     args = parser.parse_args()
     paths = {
         "/": (ROOT / "tests/web.html", "text/html"),
-        "/instrument.kotone": (args.package.resolve(strict=True), "application/json"),
+        "/instrument.kotone": (args.package.resolve(strict=True), "application/octet-stream"),
         "/src/web/kotone.js": (ROOT / "src/web/kotone.js", "text/javascript"),
         "/src/web/processor.js": (ROOT / "src/web/processor.js", "text/javascript"),
     }

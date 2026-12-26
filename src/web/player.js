@@ -1,3 +1,4 @@
+import { readInstrument } from "./kotone.js";
 import { library, readMidi, writeMidi, blank, timeline, at, clamp, clock } from "./midi.js";
 import {
   $,
@@ -386,7 +387,7 @@ async function open(file) {
   try {
     if (/\.kotone$/i.test(file.name)) {
       if (file.size > 128 * 1024 * 1024) throw Error("Instrument too large");
-      await rack.change(-1, undefined, JSON.parse(await file.text()));
+      await rack.change(-1, undefined, await readInstrument(await file.arrayBuffer()));
       show("instrument");
     } else if (/\.midi?$/i.test(file.name)) {
       if (audio.recording) return toast(tr("Finish recording first"));

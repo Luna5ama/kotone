@@ -1,10 +1,12 @@
 """Check repeated attacks through the packaged instrument and Kotone VST3."""
 
-import json
 import sys
 from pathlib import Path
 
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from bank import read_bank
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 import f308
@@ -12,7 +14,7 @@ import f308_music as music
 
 
 def check(bank, vst):
-    presets = json.loads(bank.read_bytes())["presets"]
+    presets = read_bank(bank)["presets"]
     starts = np.arange(8) * 0.5 + 0.125
 
     def play(index, controls, slide=False):

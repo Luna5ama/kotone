@@ -63,6 +63,30 @@ void drag(HWND frame, const std::wstring &file) {
 }
 #include "panel_timing.h"
 
+Json legacyJson(const char *name) {
+  std::ifstream file(name, std::ios::binary);
+  auto bank = Bank::load(file);
+  if (!bank.archive)
+    return bank.manifest;
+  ZipReader reader(*bank.archive);
+  auto hex = [&](Json &ref) {
+    std::string text;
+    constexpr auto digits = "0123456789abcdef";
+    for (unsigned char b : reader.read(ref.get<std::string>())) {
+      text += digits[b >> 4];
+      text += digits[b & 15];
+    }
+    ref = text;
+  };
+  for (auto &m : bank.manifest["modules"]) {
+    hex(m["wasm"]);
+    for (auto &bc : m["bitcode"])
+      hex(bc);
+  }
+  bank.manifest.erase("containerVersion");
+  return bank.manifest;
+}
+
 // Show the real panel for tests/editor.py. --hidden puts it on a separate
 // desktop, so a test run takes neither focus nor mouse from the user.
 int show(int argc, char **argv) {
@@ -259,9 +283,18 @@ int main(int argc, char **argv) try {
   s->stamp = {};
   assert(s->follow() && s->error.is_null() && !s->follow());
   assert(s->current->values[3] == .5 && s->current->controls[0].slot == 3);
+  auto saved = s->current->snapshot();
+  assert(saved.starts_with("PK"));
+  Json settings;
+  auto restored = Bank::parse(saved, &settings);
+  assert(restored.manifest == s->current->pack && settings["values"][3] == .5);
   auto kept = s->current.get();
   tell({{"type", "load"}, {"path", "Nowhere.kotone"}});
   assert(s->error["code"] == "missing" && s->source == "Wire.kotone");
+  std::ofstream("Damaged.kotone", std::ios::binary)
+      << saved.substr(0, saved.size() / 2);
+  tell({{"type", "load"}, {"path", "Damaged.kotone"}});
+  assert(s->error["code"] == "invalid" && s->current.get() == kept);
   std::ofstream("Damaged.kotone") << "{";
   tell({{"type", "load"}, {"path", "Damaged.kotone"}});
   fs::remove("Damaged.kotone");
@@ -278,7 +311,7 @@ int main(int argc, char **argv) try {
   Slots filled;
   filled.fill("reserved");
   auto spill = std::make_unique<Runtime>();
-  spill->prepare(s->current->pack, 0, filled);
+  spill->prepare(s->current->bank(), 0, filled);
   assert(spill->controls[0].slot >= Num && spill->bindings == filled);
   for (auto file : {"Piano.kotone", "F308 Model.kotone"}) {
     if (!fs::exists(file))
@@ -299,7 +332,7 @@ int main(int argc, char **argv) try {
     std::cout << file << " opened and exported" << std::endl;
   }
   // A control with labelled steps. The host sees labels and whole numbers.
-  auto geared = Json::parse(std::ifstream("Glass.kotone"));
+  auto geared = legacyJson("Glass.kotone");
   auto &gear = geared["controls"][0];
   gear["type"] = "steps";
   gear["steps"] = {"1/4", "1/8", "1/16"};
@@ -333,7 +366,7 @@ int main(int argc, char **argv) try {
   std::cout << "Panel, reload, remap and failed replacement passed"
             << std::endl;
   // Test routing independently of the editor and of any optional DLL.
-  auto glass = Json::parse(std::ifstream("Glass.kotone"));
+  auto glass = legacyJson("Glass.kotone");
   auto &module = glass["modules"]["pair"];
   constexpr auto win = "x86_64-pc-windows-msvc";
   auto verify = [&](bool native) {
@@ -367,7 +400,8 @@ int main(int argc, char **argv) try {
     }
     auto rt = std::make_unique<Runtime>();
     rt->prepare(legacy, 0, {});
-    assert(rt->code && !rt->wasm && rt->single()["formatVersion"] == 1);
+    assert(rt->code && !rt->wasm &&
+           rt->single().manifest["formatVersion"] == 1);
   }
   module["bitcode"] = Json::object();
   verify(false);
@@ -385,13 +419,14 @@ int main(int argc, char **argv) try {
   std::cout << "Routing, fallback and instance isolation passed" << std::endl;
   Slots slots{};
   for (auto name : {"Glass", "Wire", "Glass"}) {
-    Json data = Json::parse(std::ifstream(std::string(name) + ".kotone"));
-    for (int i = 0; i < data.at("presets").size(); i++) {
+    std::ifstream file(std::string(name) + ".kotone", std::ios::binary);
+    auto data = Bank::load(file);
+    for (int i = 0; i < data.manifest.at("presets").size(); i++) {
       auto a = std::make_unique<Runtime>();
       a->prepare(data, i, slots);
       slots = a->bindings;
       auto b = std::make_unique<Runtime>();
-      b->prepare(a->single(), 0, slots);
+      b->prepare(Bank::parse(a->single().encode()), 0, slots);
       float l[512], r[512], x[512], y[512];
       float peak = 0;
       for (int n = 0; n < 96; n++) {

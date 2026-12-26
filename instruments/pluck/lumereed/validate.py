@@ -3,6 +3,7 @@
 import hashlib
 import json
 from argparse import ArgumentParser
+import sys
 from pathlib import Path
 from random import Random
 from types import SimpleNamespace
@@ -13,6 +14,8 @@ from mido import Message
 from pedalboard import load_plugin
 from score import read
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from bank import read_bank, read_state
 
 def note(ev, t, k, v, d):
     ev.append(Message("note_on", note=k, velocity=v, time=t))
@@ -136,7 +139,7 @@ def report_state(args, pack, p):
         raw = plug.preset_data
         q = load_plugin(str(au.VST.resolve()))
         q.preset_data = raw
-        back = json.loads(q.preset_data[52:-48])
+        back = read_state(q.preset_data[52:-48])
         assert back["preset"] == i and back["pack"] == pack
         assert np.allclose(np.array(back["values"])[[3, 4, 5]], [0.8625, 0.1775, 0.335])
         x = plug(short, duration=1.75, sample_rate=48000, buffer_size=64)
@@ -168,7 +171,7 @@ def main():
     out = a.out.resolve()
     out.mkdir(exist_ok=True, parents=True)
     p = au.make(a.instrument)
-    pack = json.loads(a.instrument.read_text(encoding="utf8"))
+    pack = read_bank(a.instrument, hex_strings=True)
     state = out / "reopened.state"
     au.prepare(state, p)
     doc = {"sha256": hashlib.sha256(a.instrument.read_bytes()).hexdigest()}

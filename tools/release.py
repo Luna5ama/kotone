@@ -12,6 +12,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from bank import read_bank, write_bank
 from factory import LEVELS, calibrate
 from pack import WINDOWS, builtin, cpp_module, encode_module, pack, root
 
@@ -75,20 +76,18 @@ def compile_manifest(entry, out):
                 ],
                 check=True,
             )
-            modules[key] = code.read_bytes().hex()
+            modules[key] = code.read_bytes()
     name = entry.name.removesuffix(".instrument.json")
     dest = out / (name + ".kotone")
     if version == 2:
         pack(data, modules, dest)
     else:
         data["modules"] = modules
-        dest.write_text(
-            json.dumps(data, ensure_ascii=False, allow_nan=False), encoding="utf8"
-        )
+        write_bank(data, dest)
 
 
 def check_bank(path):
-    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    data = read_bank(path)
     version = data["formatVersion"]
     key = data["instrumentId"]
     bank = data["presets"]
@@ -116,13 +115,10 @@ def check_bank(path):
             raise ValueError(f"Invalid preset {preset['id']} in {path}")
     for m in data["modules"].values():
         if version == 1:
-            if not bytes.fromhex(m).startswith(b"BC\xc0\xde"):
+            if not m.startswith(b"BC\xc0\xde"):
                 raise ValueError(f"Invalid native module in {path}")
         else:
-            encode_module(
-                bytes.fromhex(m["wasm"]),
-                {k: bytes.fromhex(v) for k, v in m.get("bitcode", {}).items()},
-            )
+            encode_module(m["wasm"], m.get("bitcode", {}))
     return key, len(bank)
 
 
@@ -202,8 +198,13 @@ def build_banks(entries, work, dest):
             category = CATEGORIES.get(file.stem, "Other")
             folder = dest / category
             folder.mkdir(exist_ok=True)
-            shutil.copyfile(file, folder / file.name)
-            bank = json.loads(file.read_bytes())
+            bank = read_bank(file)
+            with file.open("rb") as stream:
+                zipped = stream.read(2) == b"PK"
+            if zipped:
+                shutil.copyfile(file, folder / file.name)
+            else:
+                write_bank(bank, folder / file.name)
             catalog[file.name] = {"name": bank["name"], "presets": total}
             count += total
     if not names:
@@ -259,6 +260,7 @@ def build_plugin(stage):
     shutil.copyfile(llvm, stage / llvm.name)
     license_files = [
         root / "LICENSE",
+        HOST / "miniz-3.1.0/LICENSE",
         root / "docs/THIRD-PARTY-NOTICES.txt",
         root / "instruments/CREDITS.txt",
     ]

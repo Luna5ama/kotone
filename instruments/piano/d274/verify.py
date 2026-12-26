@@ -10,6 +10,9 @@ from tempfile import TemporaryDirectory
 import numpy as np
 from mido import Message
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from bank import read_bank
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 from f308 import VST, make
 from f308_bench import HOST, prepare, run
@@ -281,7 +284,7 @@ def check(args, folder):
             reset=reset,
         )[1]
 
-    data = json.loads(args.bank.read_bytes())
+    data = read_bank(args.bank)
     names = [p["id"] for p in data["presets"]]
     if names != ["studio", "0", "pianist"] or data["defaultPreset"] != "studio":
         raise ValueError("Expected Studio, Recital and At the keys, in that order")
@@ -358,7 +361,7 @@ def check(args, folder):
         np.testing.assert_allclose(x, y, rtol=0, atol=2e-6)
     voicing_checks(render, recital)
     if args.previous:
-        old = json.loads(args.previous.read_bytes())
+        old = read_bank(args.previous)
         ids = [c["id"] for c in old["controls"]]
         if len(ids) not in (27, 31, 34, 36, 37) or ids != controls[: len(ids)]:
             raise ValueError("Unexpected legacy D274 control order")

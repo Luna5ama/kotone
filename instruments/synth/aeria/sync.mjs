@@ -1,9 +1,10 @@
+import { readInstrument, wasmBytes } from "../../../src/web/kotone.js";
 // Exercise the actual portable module, including tempo events and note offsets.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const data = JSON.parse(readFileSync(process.argv[2], "utf8"));
-const mod = new WebAssembly.Module(Buffer.from(data.modules.aeria.wasm, "hex"));
+const data = await readInstrument(readFileSync(process.argv[2]));
+const mod = new WebAssembly.Module(await wasmBytes(data, "aeria"));
 assert.deepEqual(WebAssembly.Module.imports(mod), []);
 const { memory, __heap_base, kotone_v1: render } = new WebAssembly.Instance(mod).exports;
 const base = (+__heap_base + 63) & -64;

@@ -11,6 +11,9 @@ import numpy as np
 from mido import Message
 from pedalboard import load_plugin
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from bank import read_bank, write_bank
+
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 import f308
@@ -60,7 +63,7 @@ def pitch(x, low=30, high=90):
 
 
 def tests(args, tmp):
-    data = json.loads(args.package.read_bytes())
+    data = read_bank(args.package)
     result = {}
 
     def make(index=0, **knobs):
@@ -234,7 +237,7 @@ def tests(args, tmp):
     # Native code, WebAssembly and different host blocks agree.
     data["modules"]["ebon"]["bitcode"] = {}
     portable = tmp / "Portable.kotone"
-    portable.write_text(json.dumps(data), encoding="utf8")
+    write_bank(data, portable)
     reference, result["callbacks"] = {}, []
     for package in (args.package, portable):
         state = tmp / "instrument.state"

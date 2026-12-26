@@ -8,6 +8,7 @@ from zipfile import ZipFile
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "tools"))
+from bank import read_bank
 from release import DEFAULT_ZIP, LOCAL_BANKS, build_banks, discover, reuse_banks
 
 
@@ -31,11 +32,12 @@ def verify(output):
         catalog = json.loads(package.read("Kotone/Instruments/library.json"))
         assert set(catalog) == {Path(n).name for n in instruments}
         for n in instruments:
-            bank = json.loads(package.read(n))
+            assert package.read(n).startswith(b"PK")
+            bank = read_bank(package.read(n))
             assert catalog[Path(n).name] == {"name": bank["name"], "presets": len(bank["presets"])}
         assert "Kotone/Instruments/Plucks/Ricochet.kotone" in instruments
         assert "Kotone/Instruments/Leads/Edge.kotone" in instruments
-        template = json.loads(package.read("Kotone/Instruments/Bells/Glass.kotone"))
+        template = read_bank(package.read("Kotone/Instruments/Bells/Glass.kotone"), hex_strings=True)
         assert any(name.endswith("LumeGrove.kotone") for name in instruments)
         assert any(name.endswith("LumeReed.kotone") for name in instruments)
 

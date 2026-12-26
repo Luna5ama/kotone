@@ -3,6 +3,7 @@
 import argparse
 import json
 import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -11,6 +12,8 @@ from mido import Message
 from pedalboard import load_plugin
 from perform import bench, export, f308, measure, music
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from bank import read_bank, write_bank
 
 def level(x):
     return round(float(f308.db(f308.rms(x))), 3)
@@ -42,7 +45,7 @@ def performance(dense=False):
 def tests(args, tmp):
     out = args.out.resolve()
     out.mkdir(exist_ok=True, parents=True)
-    pack = json.loads(args.package.read_bytes())
+    pack = read_bank(args.package)
     assert pack["defaultPreset"] == "veil" and len(pack["presets"]) == 5
     assert all(
         c["default"] == pack["presets"][0]["values"][c["id"]] for c in pack["controls"]
@@ -136,7 +139,7 @@ def tests(args, tmp):
     # Use one loaded instance to switch to another library instrument and back.
     if args.peer:
         scores = performance()
-        peer = json.loads(args.peer.read_bytes())
+        peer = read_bank(args.peer)
         idx = next(
             i for i, p in enumerate(peer["presets"]) if p["id"] == peer["defaultPreset"]
         )
@@ -152,7 +155,7 @@ def tests(args, tmp):
         export(out / "Library switch.wav", np.hstack([a for a, _ in seq]), gain)
     pack["modules"]["aeria"]["bitcode"] = {}
     portable = tmp / "wasm.kotone"
-    portable.write_text(json.dumps(pack), encoding="utf8")
+    write_bank(pack, portable)
     timings = []
     ref = {}
     for package in (args.package, portable):

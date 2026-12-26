@@ -92,7 +92,7 @@ DEFAULT = dict(
 )
 # Each preset lists what differs from the first one.
 BANK = [
-    ("drop", "碎步  ·  Drop Arp", {}),
+    ("drop", "碎步  ·  Saw Arp", {}),
     ("centre", "居中  ·  Centred", dict(spread=0)),
     ("pong", "乒乓  ·  Ping Pong", dict(spread=100, gate=40, release=150)),
     (
@@ -117,7 +117,7 @@ BANK = [
     ),
     (
         "clean",
-        "素胚  ·  External FX",
+        "素胚  ·  Raw",
         dict(fat=0, curve=0),
     ),
 ]

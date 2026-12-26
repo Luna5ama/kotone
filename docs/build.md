@@ -43,7 +43,7 @@ python tools/release.py --reuse-banks D:/releases/Kotone-Library-Win64.zip --out
 
 - `build.py` 或 `build_*.py` 接收 `--out 目录`，把最终 `.kotone` 直接写到该目录。适合 Rust、定制表生成和多步骤建模。脚本从仓库根启动，按自身路径定位源码。
 - `名称.instrument.json` 使用下文的乐器清单，去掉 `modules`。每个结构对应同级的 `<结构ID>.cpp`，额外头文件可放同级 `.local/`。格式 2 生成 Wasm 和原生 Bitcode，格式 1 仅为保留旧主奏的原生 ABI。
-- 单独放入已完成的 `.kotone`，原样验证并收录。只使用可信来源的构建脚本和乐器。
+- 单独放入已完成的 `.kotone`，验证后收录，旧 JSON 包会转成 ZIP。只使用可信来源的构建脚本和乐器。
 
 隐藏目录、`build/` 和 `__pycache__/` 不参加扫描。默认预设和音量属于各乐器自身的构建输入。`tools/factory.py` 仅保存已有乐器的特殊校准配方。新增乐器无需在这里登记。网页播放器的固定分享编号另行维护。
 
@@ -71,7 +71,7 @@ python tests/pack.py
 | wrapper | [free-audio/clap-wrapper](https://github.com/free-audio/clap-wrapper) | c3a2531a5e66572b4246fc64271e2103d0de37bb |
 | vst3 | [steinbergmedia/vst3sdk](https://github.com/steinbergmedia/vst3sdk) | 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96 |
 
-CMake 下载带摘要校验的 nlohmann/json 3.12.0。先运行打包器生成内置乐器头文件。下面假设 KOTONE_SDKS 指向 SDK 目录，clang 在 PATH 上。
+CMake 下载带摘要校验的 nlohmann/json 3.12.0 和 miniz 3.1.0。先运行打包器生成内置乐器头文件。下面假设 KOTONE_SDKS 指向 SDK 目录，clang 在 PATH 上。
 
 ```powershell
 python tools/pack.py
@@ -142,7 +142,11 @@ twin.wasm
 
 执行 `python tools/pack.py manifest.json Example.kotone`。可加 `--wasm-only` 排除全部 BC。各平台需要分别编译，文件名中的目标必须符合模块实际目标。为新增的 C++ 乐器复用编译流程时，可参照 [Piano 构建器](../tools/instruments.py) 的 cpp_module 和 pack 调用。
 
-产物是 UTF-8 JSON。打包器按结构 ID 写入 `modules[id].wasm` 和 `modules[id].bitcode[triple]`，值为小写十六进制字符串。没有 BC 的结构使用空对象。每个结构必须有 Wasm。打包器用 Node 校验二进制、导入与导出名，不执行算法。自定义模块仍需实测入口签名、内存和音频。每个预设指定结构和控件实际值，defaultPreset 为默认预设 ID。
+从 0.5.0 起，`.kotone` 是标准 ZIP32 文件，使用 Deflate，也可读取 Store 条目。根目录的 `manifest.json` 为 UTF-8，`containerVersion: 1` 只表示容器版本。`formatVersion` 仍区分原生乐器（1）和可移植乐器（2）。插件和工具仍能读取原有 JSON 文件。老版本插件不能读取 ZIP 音色或新存的工程快照。
+
+格式 2 的 `modules[id].wasm` 和 `modules[id].bitcode[triple]` 是包内路径，例如 `modules/0/portable.wasm` 和 `modules/0/x86_64-pc-windows-msvc.bc`。格式 1 的 `modules[id]` 直接指向 `modules/0/native.bc`。各条目存原始字节。以清单中的路径为准，模块引用必须唯一。文件大小及解压后的总大小分别限制为 64 MiB，最多 4096 个条目。Python 脚本可使用 [read_bank 和 write_bank](../tools/bank.py) 读写两种乐器结构。
+
+格式 2 中，没有 BC 的结构使用空对象。每个结构必须有 Wasm。打包器用 Node 校验二进制、导入与导出名，不执行算法。自定义模块仍需实测入口签名、内存和音频。每个预设指定结构和控件实际值，defaultPreset 为默认预设 ID。
 
 ## DSP ABI 1
 

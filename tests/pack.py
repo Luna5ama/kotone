@@ -5,6 +5,10 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from zipfile import ZipFile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from bank import read_bank, write_bank
 
 root = Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory() as tmp:
@@ -19,13 +23,24 @@ with tempfile.TemporaryDirectory() as tmp:
     for triple in ("x86_64-pc-windows-msvc", "aarch64-apple-darwin"):
         (folder / f"pair.{triple}.bc").write_bytes(b"BC\xc0\xde" + triple.encode())
     subprocess.run(cmd, check=True)
-    pack = json.loads(dest.read_text("utf8"))
+    with ZipFile(dest) as z:
+        meta = json.loads(z.read("manifest.json"))
+        assert meta["containerVersion"] == 1
+        assert z.testzip() is None
+        assert (
+            z.read(meta["modules"]["pair"]["wasm"])
+            == (folder / "pair.wasm").read_bytes()
+        )
+    pack = read_bank(dest)
+    rebuilt = folder / "rebuilt.kotone"
+    write_bank(pack, rebuilt)
+    assert rebuilt.read_bytes() == dest.read_bytes()
     assert pack["formatVersion"] == 2
     assert len(pack["modules"]["pair"]["bitcode"]) == 2
     assert not pack["modules"]["twin"]["bitcode"]
     subprocess.run([*cmd, "--wasm-only"], check=True)
     before = dest.read_bytes()
-    for key, module in json.loads(before)["modules"].items():
+    for key, module in read_bank(before)["modules"].items():
         assert not module["bitcode"]
         assert module["wasm"] == pack["modules"][key]["wasm"]
     twin = folder / "twin.wasm"

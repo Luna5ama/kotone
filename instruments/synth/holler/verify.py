@@ -10,6 +10,9 @@ import numpy as np
 from mido import Message
 from pedalboard import load_plugin
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from bank import read_bank, write_bank
+
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 import f308
@@ -66,7 +69,7 @@ def check_echo(args, tmp, make):
 
 
 def check(args, tmp):
-    bank = json.loads(args.package.read_bytes())
+    bank = read_bank(args.package)
     assert bank["defaultPreset"] == bank["presets"][0]["id"] == "call"
     defaults = {c["id"]: c["default"] for c in bank["controls"]}
     assert defaults == bank["presets"][0]["values"]
@@ -167,7 +170,7 @@ def check(args, tmp):
     for m in bank["modules"].values():
         m["bitcode"] = {}
     wasm = tmp / "portable.kotone"
-    wasm.write_text(json.dumps(bank), encoding="utf8")
+    write_bank(bank, wasm)
     for index in (0, reply):
         name = bank["presets"][index]["id"]
         y = f308.render(f308.make(wasm, index, {}, args.vst), line)

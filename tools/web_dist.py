@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
+from bank import read_bank
 from pack import pack, root
 
 # The index is part of the player's share URL. Keep optional slots stable when
@@ -33,11 +34,11 @@ def catalog(folder):
 
 
 def export(source, folder):
-    data = json.loads(source.read_bytes())
+    data = read_bank(source)
     if data.get("formatVersion") != 2:
         raise ValueError(f"Rebuild {source} from source with Wasm first")
     modules = data.pop("modules")
-    portable = {key: (bytes.fromhex(m["wasm"]), {}) for key, m in modules.items()}
+    portable = {key: (m["wasm"], {}) for key, m in modules.items()}
     target = folder / source.name
     if target.resolve() == source.resolve():
         raise ValueError("Choose a separate web output folder")

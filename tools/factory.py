@@ -1,9 +1,9 @@
 """Apply the factory voicings and measured levels without altering compiled modules."""
 
 import argparse
-import json
 from pathlib import Path
 
+from bank import read_bank, write_bank
 from pack import pack, root
 
 # Baseline output settings for the original banks and the two native-only
@@ -235,7 +235,7 @@ def add_ensemble(data):
             "泛音  Harmonics",
             "增强每个音的中低阶泛音。小提琴在下一次起弓生效。",
         ),
-        ("ensemble", "合唱  Ensemble", "短时差的多路微动。已有外接合唱时可回到零。"),
+        ("ensemble", "合唱  Ensemble", "通过多路细微的时差变化增加合唱感。"),
     ]:
         data["controls"].append(
             {
@@ -282,7 +282,7 @@ def voice(data, name):
         }
         bank[:] = [p for p in bank if p["id"] != "insert"]
         bank.append(
-            dict(default, id="insert", name="Insert • External FX", values=insert)
+            dict(default, id="insert", name="Dry", values=insert)
         )
     for c in data["controls"]:
         c["default"] = default["values"][c["id"]]
@@ -318,7 +318,7 @@ def calibrate(data):
 
 
 def prepare(source, folder):
-    data = json.loads(source.read_bytes())
+    data = read_bank(source)
     key = data.get("instrumentId")
     version = 1 if key in LEGACY else 2
     if key not in LEVELS or data.get("formatVersion") != version:
@@ -328,21 +328,10 @@ def prepare(source, folder):
     if version == 1:
         # The original native modules have no WASM representation. Keep
         # them opaque and change only the existing output parameters.
-        folder.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_suffix(".kotone.tmp")
-        tmp.write_text(
-            json.dumps(
-                data, ensure_ascii=False, allow_nan=False, separators=(",", ":")
-            ),
-            encoding="utf-8",
-        )
-        tmp.replace(dest)
+        write_bank(data, dest)
         return dest
     modules = {
-        key: (
-            bytes.fromhex(module["wasm"]),
-            {t: bytes.fromhex(bc) for t, bc in module.get("bitcode", {}).items()},
-        )
+        key: (module["wasm"], module.get("bitcode", {}))
         for key, module in data.pop("modules").items()
     }
     pack(data, modules, dest)

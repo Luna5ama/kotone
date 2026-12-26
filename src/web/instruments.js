@@ -1,3 +1,4 @@
+import { readInstrument } from "./kotone.js";
 import { clamp } from "./midi.js";
 import { $, tr, button, active, element, click, prefs, options, error, toast } from "./ui.js";
 
@@ -18,7 +19,7 @@ function load(index) {
       fetch("./" + name + ".kotone")
         .then((response) => {
           if (!response.ok) throw Error(name + " · " + response.status);
-          return response.json();
+          return response.arrayBuffer().then(readInstrument);
         })
         .catch((e) => {
           packages.delete(index);

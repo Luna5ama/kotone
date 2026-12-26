@@ -1,10 +1,11 @@
+import { readInstrument, wasmBytes } from "../../../src/web/kotone.js";
 // Standalone ABI test. The only input is the shipped .kotone file.
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
-const pack = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const pack = await readInstrument(readFileSync(process.argv[2]));
 const preset = pack.presets.find((p) => p.id === pack.defaultPreset);
-const bytes = Buffer.from(pack.modules[preset.structure].wasm, "hex");
+const bytes = await wasmBytes(pack, preset.structure);
 const module = new WebAssembly.Module(bytes);
 assert.deepEqual(WebAssembly.Module.imports(module), []);
 const { kotone_v1: call, memory, __heap_base: base } = new WebAssembly.Instance(module).exports;

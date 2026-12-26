@@ -10,6 +10,9 @@ from tempfile import TemporaryDirectory
 import numpy as np
 from mido import Message, MetaMessage, MidiFile, MidiTrack
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from bank import read_bank
+
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 import f308
@@ -107,7 +110,7 @@ def export(path, x, gain):
 def demo(args, tmp):
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    bank = json.loads(args.package.read_bytes())
+    bank = read_bank(args.package)
     report = {}
 
     def play(index, score, tag):

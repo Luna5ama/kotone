@@ -4,14 +4,14 @@
 <title>Kotone browser test</title>
 <pre id="result">Running</pre>
 <script type="module">
-import { loadInstrument } from "/src/web/kotone.js";
+import { loadInstrument, readInstrument } from "/src/web/kotone.js";
 
 function check(condition, message) {
   if (!condition) throw new Error(message);
 }
 
 async function test() {
-  const pack = await (await fetch("/instrument.kotone")).json();
+  const pack = await readInstrument(await (await fetch("/instrument.kotone")).arrayBuffer());
   const rate = 48000;
   const start = 1001;
   const offline = () => new OfflineAudioContext(2, rate, rate);

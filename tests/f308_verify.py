@@ -6,6 +6,7 @@ f308_bench.py. All tests use the real VST3 component.
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,6 +17,8 @@ from f308_bench import prepare, run
 from mido import Message
 from pedalboard import load_plugin
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from bank import read_bank
 
 def require(ok, message):
     if not ok:
@@ -378,7 +381,7 @@ def native_tests(host, vst, root, p, initial_trim):
 
 def main(args):
     args.out.mkdir(exist_ok=True, parents=True)
-    pack = json.loads(args.instrument.read_text(encoding="utf8"))
+    pack = read_bank(args.instrument)
 
     def with_knobs(**settings):
         return make(args.instrument, overrides=settings, vst=args.vst)

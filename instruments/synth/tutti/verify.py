@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -10,6 +11,8 @@ from mido import Message
 from pedalboard import load_plugin
 from perform import bench, f308, music
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from bank import read_bank, write_bank
 
 def line():
     events = []
@@ -41,7 +44,7 @@ def db(x):
 
 
 def tests(args, tmp):
-    data = json.loads(args.package.read_bytes())
+    data = read_bank(args.package)
     assert data["defaultPreset"] == "tutti" and len(data["presets"]) == 5
     result = {}
 
@@ -125,7 +128,7 @@ def tests(args, tmp):
     # the host's default backend selection.
     data["modules"]["tutti"]["bitcode"] = {}
     portable = tmp / "Portable.kotone"
-    portable.write_text(json.dumps(data), encoding="utf8")
+    write_bank(data, portable)
     timing = []
     reference = {}
     for pack in (args.package, portable):

@@ -10,6 +10,8 @@ import tarfile
 import urllib.request
 from pathlib import Path
 
+from bank import write_bank
+
 root = Path(__file__).resolve().parents[1]
 out = root / "build/dist"
 WINDOWS = "x86_64-pc-windows-msvc"
@@ -43,7 +45,7 @@ def encode_module(wasm, bitcode):
             b"BC\xc0\xde"
         ):
             raise ValueError(f"Invalid bitcode for {triple}")
-    return {"wasm": wasm.hex(), "bitcode": {k: b.hex() for k, b in bitcode.items()}}
+    return {"wasm": wasm, "bitcode": bitcode}
 
 
 def cpp_module(source, build, key, flags=(), native=None):
@@ -153,12 +155,7 @@ def pack(manifest, modules, dest):
         dsp=dsp,
         modules={k: encode_module(*modules[k]) for k in ids},
     )
-    dest.parent.mkdir(exist_ok=True, parents=True)
-    tmp = dest.with_suffix(".tmp")
-    tmp.write_text(
-        json.dumps(data, ensure_ascii=False, allow_nan=False), encoding="utf8"
-    )
-    tmp.replace(dest)
+    write_bank(data, dest)
 
 
 def assemble(src, dest, wasm_only):
@@ -236,11 +233,11 @@ def wire(build, dest, native):
 def builtin(source, host):
     host.mkdir(exist_ok=True, parents=True)
     header = host / "default.h"
-    text = (
-        'static const char initial[]=R"kt('
-        + source.read_text(encoding="utf8")
-        + ')kt";'
-    )
+    data = source.read_bytes()
+    text = "static const unsigned char initial[]={\n" + "".join(
+        ",".join(map(str, data[i:i+32])) + ",\n"
+        for i in range(0, len(data), 32)
+    ) + "};\n"
     if not header.is_file() or header.read_text(encoding="utf8") != text:
         header.write_text(text, encoding="utf8")
 

@@ -1,10 +1,14 @@
 """Render through the VST3 with absolute seconds. Requires pedalboard, numpy, mido, ffmpeg."""
 
-from pathlib import Path
 import json, struct, subprocess, sys
+from pathlib import Path
+
 import numpy as np
 from mido import Message
 from pedalboard import load_plugin
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from bank import read_bank, read_state
 
 folder = Path(sys.argv[1] if len(sys.argv) > 1 else "build/dist").resolve()
 
@@ -32,7 +36,7 @@ def restore(p, state):
 
 def read(p):
     s = p.preset_data
-    return json.loads(s[52 : 52 + struct.unpack_from("<I", s, 48)[0]])
+    return read_state(s[52 : 52 + struct.unpack_from("<I", s, 48)[0]])
 
 
 notes = []
@@ -58,7 +62,7 @@ assert len([k for k in p.parameters if k.startswith("k")]) == 128
 base = read(p)
 outs = []
 for sound in ("Glass", "Wire"):
-    pack = json.loads((folder / (sound + ".kotone")).read_text("utf8"))
+    pack = read_bank((folder / (sound + ".kotone")), hex_strings=True)
     for i, preset in enumerate(pack["presets"]):
         # Reconstruct the controller state from the package in a headless host.
         state = dict(base, pack=pack, preset=i, values=[0.0] * 256)

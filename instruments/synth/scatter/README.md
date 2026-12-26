@@ -6,14 +6,14 @@
 
 | 预设 | 用法 |
 | --- | --- |
-| 碎步 · Drop Arp | 默认。十六分上行，左右交替。 |
+| 碎步 · Saw Arp | 默认。十六分上行，左右交替。 |
 | 居中 · Centred | 同一个声音，Spread 为零。 |
 | 乒乓 · Ping Pong | 更短，完全分到两侧。 |
 | 攀升 · Two Octaves | 两个八度来回走。 |
 | 三连 · Triplet Roll | 八分三连，音更长。 |
 | 冲刺 · Riser | 三十二分跨三个八度，适合画 Cutoff 自动化做上升。 |
 | 脉冲 · Chord Pulse | 每一步整个和弦齐奏。 |
-| 素胚 · External FX | 关掉失真和均衡，留给 Mixer 上的效果器。 |
+| 素胚 · Raw | 关掉失真和均衡，留给 Mixer 上的效果器。 |
 
 ## 爬音控制
 

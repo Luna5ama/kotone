@@ -1,17 +1,17 @@
 """Check the revised factory banks, including re-import, using the delivered files."""
 
 import argparse
-import json
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from bank import read_bank
 from factory import F308_ROOM, F308_VARIANTS, LEGACY, LEVELS, STUDIO, prepare
 
 
 def check(path, folder):
-    data = json.loads(path.read_bytes())
+    data = read_bank(path)
     key = data["instrumentId"]
     if key not in LEVELS:
         return False  # These instruments have fixed gain in the DSP.
@@ -57,7 +57,7 @@ def check(path, folder):
             assert bank["insert"] == default | {"ensemble": 0, room: 0}
             assert default["harmonics"] > 0 and default["ensemble"] > 0
     # This also checks every binary, original preset order and control ID.
-    assert json.loads(prepare(path, folder).read_bytes()) == data, name
+    assert read_bank(prepare(path, folder)) == data, name
     return True
 
 

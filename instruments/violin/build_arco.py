@@ -31,7 +31,7 @@ knobs = [
     ("wood", "Body", "琴体木质共振和弦的横向耦合量。"),
 ]
 settings = [
-    ("arco", "Arco • Piano MIDI", [45, 42, 45, 42, 53, 46, 100, 93, 77]),
+    ("arco", "Arco • Clear", [45, 42, 45, 42, 53, 46, 100, 93, 77]),
     ("cantabile", "Cantabile • Solo", [49, 44, 59, 45, 64, 51, 98, 100, 86]),
     ("silk", "Silk • Chamber", [32, 25, 31, 29, 47, 26, 101, 73, 57]),
 ]
