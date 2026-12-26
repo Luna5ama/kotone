@@ -24,7 +24,7 @@ struct Group {
 };
 // Keep slots 0..30 stable. Hammer edge, String bloom and Bass felt
 // occupy 31..33. Keybed and Attack profile use 34..35. Forte softness
-// is appended at 36. Each addition has a neutral setting at zero.
+// is at 36, articulation at 37. Each addition is neutral at zero.
 #include "Longitudinal.h"
 #include "Projection.h"
 #include "Regulation.h"
@@ -34,7 +34,10 @@ struct Group {
 static inline float sum(Vec v);
 #include "Keybed.h"
 #include "Wedge.h"
+#include "Articulation.h"
 struct Voice {
+  AfterRing ring;
+  float definition;
   Wedge wedge;
   Keybed bed;
   Longitudinal axial[2];
@@ -679,6 +682,14 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   s.pad[key - 21] = p[33];
   float returning = 0;
   float openness = lift(s.pedal, p);
+  float definition = p[37] * .01f;
+  auto &previous = s.previous[key - 21];
+  float elapsed = float(s.clock - previous.at) / rate;
+  float quick = previous.fast > 0.f
+                    ? definition * clamp((.28f - elapsed) / .14f, 0, 1)
+                    : 0.f;
+  float shortKey = clamp((key - 56.f) / 24.f, 0, 1);
+  float repeat = quick * (.26f + .74f * shortKey);
   for (int i = 0; i < s.high; i++) {
     auto &a = s.voices[i];
     if (a.count && a.key == key) {
@@ -694,7 +705,11 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
       returning += a.gain * a.rise * a.recoil * sum(w.lo + w.hi);
       float retained =
           (a.played ? .61f : .65f) + openness * (a.played ? .35f : .31f);
-      a.rebound = int(.032f * rate);
+      // The new felt contact intercepts residual string motion. A light
+      // return on a previously loud note should still leave its aftersound.
+      float coupling = repeat * clamp(vel / (.12f + .80f * previous.fast), 0, 1);
+      retained *= 1.f - .79f * coupling;
+      a.rebound = int((.032f - .024f * coupling) * rate);
       a.reduction = powf(retained, 1.f / a.rebound);
       // The new strike lifts the damper on its own key again. Lost energy
       // stays lost. On the next release all surviving modes are damped.
@@ -718,8 +733,7 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   // The shift pedal moves the felt sideways. It reduces the effective
   // strike, softens the contact and changes the balance of the unisons.
   float soft = fmaxf(p[14], s.soft);
-  auto &previous = s.previous[key - 21];
-  float elapsed = float(s.clock - previous.at) / rate;
+  v.definition = definition;
   // Finite support avoids a persistent history after a long pause.
   float fast = elapsed > .95f ? 0.f : previous.fast * expf(-elapsed / .081f);
   float slow = elapsed > 4.5f ? 0.f : previous.slow * expf(-elapsed / .47f);
@@ -780,6 +794,15 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
     correction += fminf(1.f, p[32]) * (stage + p[28] * (player - stage));
   }
   volume *= expf(.000115129255f * correction);
+  if (definition > 0.f) {
+    // Keep the short upper strings present between the more projecting
+    // neighbours. Shape the scale, not the velocity of the hammer.
+    float lower = (key - 81.f) / 2.65f, upper = (key - 91.f) / 3.3f;
+    float rise = .286f * expf(-lower * lower) + .191f * expf(-upper * upper);
+    float balance = clamp((key - 33.f) / 15.f, 0, 1) *
+                    (1.f - .57f * clamp((key - 74.f) / 16.f, 0, 1));
+    volume *= expf(definition * (rise - .111f * balance) + .138f * repeat);
+  }
   float central = direct * reg.projection[0] + p[28] * reg.projection[2];
   float lateral = direct * reg.projection[1] + p[28] * reg.projection[3];
   float same = 1.f + .5f * (central + lateral);
@@ -1016,6 +1039,7 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
       seat * seat * (3.f - 2.f * seat) * clamp((90.f - key) / 18.f, 0, 1);
   v.cushionLeft = 1.f;
   v.seatDepth = p[32] * seated * (1.003f - .127f * vel);
+  v.seatDepth *= 1.f - .18f * definition * seated;
   v.seatStep = 1.f - expf(-1.f / (.029f * p[7] * rate));
   for (int bank = 0; bank < 2; ++bank)
     v.axial[bank].start(key, rate, vel,
@@ -1033,6 +1057,9 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   v.bed.strike(key, rate, vel, sigma, hardness * (1.f - .24f * forte.depth),
                reference * knock, moment / impulse, soft, p[34], profile);
   float dTime = (natural + moment / impulse) / rate - .006f;
+  v.ring.start(k, key, rate, tensionRatio, p[1], p[3], p[2], vel, sigma,
+               v.skinSigma, reference / v.gain * definition, forte.depth, hi, t,
+               dTime);
   // Low register overtones share the bass bridge. Return some of the
   // lower soundboard radiation without boosting subsonic resonances.
   float bodyGain = p[23] * .115129255f;
@@ -1068,7 +1095,8 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
           clamp(change, fmaxf(-.14f * m.loss, .17f - m.loss), .24f * m.loss);
     }
     if (p[32] > 0.f)
-      sigmaMode += shoulderLoss(k, m, key, f, hz, p[32]);
+      sigmaMode += shoulderLoss(k, m, key, f, hz,
+                                p[32] * (1.f - .46f * definition));
     float loss = expf(-sigmaMode / (rate * p[2]));
     float a = m.drive[hi - 1], b = m.drive[hi];
     // Interpolate amplitudes in log space to keep pianissimo controllable.
@@ -1082,6 +1110,16 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
       amp *= 1.f + scale * p[28] * (shadow(f) - 1.f);
     }
     amp *= woundFilter(f, shallow);
+    if (m.order > 1 && definition > 0.f) {
+      // Increase resolved partials in the middle strings. The high
+      // orders lose energy faster, so let the upper shoulder open more.
+      float rank = float(m.order - 1);
+      float partial = rank / (rank + 1.6f);
+      float region = clamp((key - 33.f) / 16.f, 0, 1);
+      float clarity = f * f / (f * f + 2600.f * 2600.f);
+      float weight = .20f + .19f * partial + .23f * clarity;
+      amp *= expf(definition * region * weight * (1.f - .30f * forte.depth));
+    }
     float relief = 0.f;
     if (forte.depth > 0.f)
       amp *= forte.drive(m, f, relief);
@@ -1153,6 +1191,14 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
     g.relief[lane] = relief;
     g.front[lane] *= 1.f - .55f * forte.depth * reach;
     frontRadiation(g, lane, m, key, f, point, trebleCap);
+    // On a close return the earlier note masks the hammer's upper orders.
+    // Use the same short, pitched pressure path as the single strike.
+    if (quick > 0.f && m.order > 1 && f > 1800.f) {
+      float tenor = clamp((key - 42.f) / 12.f, 0, 1) *
+                    clamp((83.f - key) / 12.f, 0, 1);
+      g.edge[lane] += 1.21f * quick * tenor * (1.f - .48f * forte.depth) *
+                      clamp((f - 1800.f) / 2200.f, 0, 1);
+    }
     g.pickup[lane] = (m.pickup > 0 && g.drive[lane] > 1.e-13f)
                          ? m.pickup / g.drive[lane]
                          : 0;
@@ -1370,6 +1416,10 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
   if (!v.count)
     return;
   float pressure = (v.played || v.key >= 92) ? 0 : 1 - pedal;
+  // Smooth the transition through the shortest dampers into the open
+  // strings. Preserve the pedal catch and the motion of the damper rail.
+  float opening = clamp((v.key - 83.f) / 9.f, 0, 1);
+  float coverage = 1.f - v.definition * opening * opening * (3.f - 2.f * opening);
   float rate = 1.f / (sr * p[7]);
   float contactStep = 1.f / (.009f * sr);
   if (!v.seated && !v.engaged && pressure > 0) {
@@ -1427,7 +1477,7 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
       // Intermittent contact then gives way to a much slower aftersound.
       if (!v.closing && edge > 0.f)
         absorb = a + edge * (absorb - a);
-      const float strength = rate * absorb * v.damper;
+      const float strength = rate * absorb * v.damper * coverage;
       float touch = 1.f;
       if (pedal > 0.f && !v.seated && !v.played) {
         const float amount = clamp((v.swing - gap) * slope, 0, 1);
@@ -1639,6 +1689,8 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
     ++v.age;
     float toneL = sum(L[i].lo + L[i].hi);
     float toneR = sum(R[i].lo + R[i].hi);
+    if (v.ring.remaining)
+      v.ring.add(v.age <= v.contacts ? v.force[v.age - 1] : 0.f, toneL, toneR);
     if (v.padDepth > 0.f)
       v.wedge.move(toneL, toneR, damp ? initial[i] : 0.f);
     v.lastL = gain * toneL;

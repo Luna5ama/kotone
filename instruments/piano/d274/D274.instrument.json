@@ -446,6 +446,18 @@
       "unit": "%",
       "curve": "linear",
       "automatable": true
+    },
+    {
+      "id": "definition",
+      "name": "Articulation",
+      "description": "清晰度。加强轮指时的再次击弦，保留中音弦泛音和高音余韵。0% 回到上一版。下次击弦生效。",
+      "type": "knob",
+      "min": 0,
+      "max": 100,
+      "default": 100,
+      "unit": "%",
+      "curve": "linear",
+      "automatable": true
     }
   ],
   "defaultPreset": "studio",
@@ -491,7 +503,8 @@
         "cushion": 1.0,
         "keybed": 1.0,
         "attack": 2.0,
-        "forte": 65
+        "forte": 65,
+        "definition": 100
       }
     },
     {
@@ -535,7 +548,8 @@
         "cushion": 1.0,
         "keybed": 1.0,
         "attack": 2.0,
-        "forte": 65
+        "forte": 65,
+        "definition": 100
       }
     },
     {
@@ -579,7 +593,8 @@
         "cushion": 1.0,
         "keybed": 1.0,
         "attack": 2.0,
-        "forte": 65
+        "forte": 65,
+        "definition": 100
       }
     }
   ],

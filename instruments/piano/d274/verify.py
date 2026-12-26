@@ -208,6 +208,58 @@ def forte_checks(render, program):
     )
 
 
+def repetition_checks(render, program):
+    # Sweep the arrival phase. A single inter-onset interval can miss a
+    # deep cancellation between the previous course and a fresh strike.
+    rate, frames = 48000, 12000
+    events, offsets = [], []
+    for key, pedal, gap in product(
+        (79, 84, 87, 91, 92, 93, 94, 98, 102), (0, 127), np.linspace(.067, .155, 16)
+    ):
+        t = len(offsets) * frames / rate
+        events.extend([
+            Message("control_change", time=t, control=64, value=pedal),
+            Message("note_on", time=t, note=key, velocity=63),
+            Message("note_off", time=t + .86 * gap, note=key, velocity=0),
+            Message("note_on", time=t + gap, note=key, velocity=63),
+        ])
+        offsets.append(round(gap * rate))
+    x = render(program, (events, len(offsets) * frames / rate), rate, 480, frames)
+    x = x.reshape(2, len(offsets), frames).astype(float)
+    first = x[:, :, 240:1680]
+    second = np.stack([x[:, j, i + 240:i + 1680] for j, i in enumerate(offsets)], 1)
+    delta = 10 * np.log10(
+        np.mean(second**2, axis=(0, 2)) / np.mean(first**2, axis=(0, 2))
+    )
+    if not np.isfinite(delta).all() or delta.min() < -3.0:
+        raise ValueError(f"Suppressed repeated treble strike ({delta.min():.2f} dB)")
+    print("Repeated treble attacks, minimum second/first (dB)", round(delta.min(), 2))
+
+
+def release_checks(render, program):
+    # Follow the sound after a short unpedalled strike across the damper
+    # break. A deep null followed by a swell can sound like a second note.
+    keys = range(79, 92)
+    events = []
+    for i, key in enumerate(keys):
+        events.append(Message("note_on", time=i, note=key, velocity=71))
+        events.append(Message("note_off", time=i + 0.11, note=key, velocity=0))
+    x = render(program, (events, len(keys)), 48000, 480, 48000)
+    blocks = x.reshape(2, len(keys), 100, 480).astype(float)
+    power = np.mean(blocks**2, axis=(0, 3))
+    # Thirty-millisecond power windows, spaced ten milliseconds apart.
+    smooth = (power[:, :-2] + power[:, 1:-1] + power[:, 2:]) / 3
+    db = 10 * np.log10(smooth + 1e-16)
+    tail = db[:, 10:55]
+    rise = np.maximum.accumulate(tail[:, ::-1], axis=1)[:, ::-1] - tail
+    # Check that a flat, prematurely muted tail cannot pass the swell test.
+    level = db[:, 23:33].mean(axis=1) - db[:, :8].mean(axis=1)
+    if not np.isfinite(db).all() or rise.max() > 4 or level.min() < -24:
+        raise ValueError(f"Uneven treble release, {rise.max():.2f} dB rise, "
+                         f"{level.min():.2f} dB minimum level")
+    print("Short treble release, maximum recovery (dB)", round(rise.max(), 2))
+
+
 def check(args, folder):
     states = {}
 
@@ -236,7 +288,7 @@ def check(args, folder):
     studio, recital, player = range(len(names))
     retired = json.loads(Path(__file__).with_name("retired-presets.json").read_bytes())
     programs = data["presets"] + retired
-    recall = {p["id"]: p["values"] for p in programs}
+    recall = {p["id"]: {"definition": 0} | p["values"] for p in programs}
     if len(recall) != len(programs) or len(retired) != 11:
         raise ValueError("Missing or duplicate D274 settings")
     if list(data["modules"]) != ["resonance_d274"] or any(
@@ -280,10 +332,11 @@ def check(args, folder):
         raise ValueError("Unexpected D274 control order")
     if controls[34:36] != ["keybed", "attack"]:
         raise ValueError("Unexpected keybed control order")
-    if controls[36:] != ["forte"]:
-        raise ValueError("Unexpected forte control order")
+    if controls[36:] != ["forte", "definition"]:
+        raise ValueError("Unexpected forte or articulation control order")
+    common = {"keybed": 1, "attack": 2, "forte": 65, "definition": 100}
     for i, preset in enumerate(data["presets"]):
-        if not {"keybed": 1, "attack": 2, "forte": 65}.items() <= preset["values"].items():
+        if not common.items() <= preset["values"].items():
             raise ValueError(f"Unexpected hammer settings for {preset['name']}")
         # The program selector must do only what setting the controls does.
         if i != studio:
@@ -291,9 +344,11 @@ def check(args, folder):
                 render(i, phrase(127)), render(studio, phrase(127), edit=preset["values"])
             )
         forte_checks(render, i)
+        repetition_checks(render, i)
+        release_checks(render, i)
     if any(p["values"]["forte"] != 0 for p in retired):
         raise ValueError("Retired settings must retain their original attacks")
-    neutral = dict.fromkeys(controls[31:37], 0.0)
+    neutral = dict.fromkeys(controls[31:], 0.0)
     for preset, archived in (
         (recital, "stage-20261225"),
         (player, "keys-20261225"),
@@ -323,7 +378,7 @@ def check(args, folder):
             values = recall[new_id]
             if not preset["values"].items() <= values.items():
                 raise ValueError(f"Changed legacy settings for {new_id}")
-            if preset["id"] not in (*archived, "classic") and not args.full:
+            if preset["id"] not in (*archived, "classic", "studio") and not args.full:
                 continue
             for rate in (44100, 48000, 96000):
                 a = render(before, phrase(127), rate, bank=args.previous)
