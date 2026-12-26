@@ -57,6 +57,9 @@ import {
   ChevronRightRegular,
   DismissRegular,
   FolderOpenRegular,
+  LibraryRegular,
+  SearchRegular,
+  CheckmarkRegular,
   MoreHorizontalRegular,
 } from "@fluentui/react-icons";
 import { t } from "./text.js";
@@ -102,6 +105,8 @@ const useStyles = makeStyles({
     flexDirection: "column",
     backgroundColor: tokens.colorNeutralBackground2,
   },
+  libraryRows: { display: "flex", flexDirection: "column", rowGap: "4px", minHeight: 0, overflowY: "auto" },
+  libraryItem: { justifyContent: "flex-start", textAlign: "left", minHeight: "54px", flexShrink: 0 },
   header: {
     display: "flex",
     alignItems: "center",
@@ -459,11 +464,71 @@ function useDropTarget(load) {
   return over;
 }
 
+function Library({ onSelect, onClose }) {
+  const s = useStyles();
+  const [data, setData] = useState(null);
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("");
+  useEffect(() => {
+    const receive = ({ data }) => {
+      if (data.type === "library") setData(data);
+    };
+    bridge.addEventListener("message", receive);
+    send("library");
+    return () => bridge.removeEventListener("message", receive);
+  }, []);
+  const items = data?.items ?? [];
+  const categories = [...new Set(items.map((i) => i.category))].sort((a, b) => t(a).localeCompare(t(b)));
+  const results = items.filter((i) =>
+    (!category || i.category === category) &&
+    [i.name, i.file, i.category, t(i.category)].join(" ").toLowerCase().includes(query.trim().toLowerCase())
+  ).sort((a, b) => a.name.localeCompare(b.name));
+  return (
+    <Dialog open onOpenChange={(_, d) => !d.open && onClose()}>
+      <DialogSurface style={{ padding: 16 }}>
+        <DialogBody>
+          <DialogTitle action={<Button appearance="subtle" aria-label={t("Close")} icon={<DismissRegular />} onClick={onClose} />}>
+            {t("Library")} · {results.length}
+          </DialogTitle>
+          <DialogContent style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <div className={s.row}>
+              <Input className={s.dropdown} contentBefore={<SearchRegular />} placeholder={t("Search instruments")}
+                aria-label={t("Search instruments")} value={query} onChange={(_, d) => setQuery(d.value)} />
+              <Dropdown style={{ minWidth: 116, width: "34%" }} listbox={{ className: s.listbox }}
+                aria-label={t("Category")} value={t(category || "All")} selectedOptions={[category]}
+                onOptionSelect={(_, d) => setCategory(d.optionValue)}>
+                {["", ...categories].map((c) => <Option key={c} value={c}>{t(c || "All")}</Option>)}
+              </Dropdown>
+            </div>
+            {!data ? <Spinner /> : !items.length ? (
+              <div>{t("Install the Instruments folder next to Kotone.vst3.")}<br /><Caption1>{data.folder}</Caption1></div>
+            ) : !results.length ? t("No matching instruments") : (
+              <div className={s.libraryRows} key={category + query}>
+                {results.map((i) => (
+                  <Button key={i.index} className={s.libraryItem} appearance={i.active ? "outline" : "subtle"}
+                    title={i.file} aria-current={i.active} onClick={() => onSelect(i)}>
+                    <span className={s.title}>
+                      <Body1Strong className={s.clip}>{i.name}</Body1Strong>
+                      <Caption1 className={s.subtle}>{t(i.category)}{i.count ? " · " + t("{0} presets", i.count) : ""}</Caption1>
+                    </span>
+                    {i.active && <CheckmarkRegular />}
+                  </Button>
+                ))}
+              </div>
+            )}
+          </DialogContent>
+        </DialogBody>
+      </DialogSurface>
+    </Dialog>
+  );
+}
+
 function App({ state, values, error, setError, busy, setBusy, set, exported }) {
   const s = useStyles();
   const [rebinding, setRebinding] = useState(null);
   const toaster = useId("toaster");
   const { dispatchToast } = useToastController(toaster);
+  const [library, setLibrary] = useState(false);
   const { rev, preset, presets, controls } = state;
 
   useLayoutEffect(() => send("mounted"), []);
@@ -511,7 +576,10 @@ function App({ state, values, error, setError, busy, setBusy, set, exported }) {
             {source}
           </Caption1>
         </div>
-        <Button appearance="primary" icon={<FolderOpenRegular />} onClick={() => send("open")}>
+        <Button appearance="primary" icon={<LibraryRegular />} onClick={() => setLibrary(true)}>
+          {t("Library")}
+        </Button>
+        <Button icon={<FolderOpenRegular />} onClick={() => send("open")}>
           {t("Open")}
         </Button>
         <Button icon={<ArrowExportRegular />} onClick={() => send("export")}>
@@ -583,6 +651,13 @@ function App({ state, values, error, setError, busy, setBusy, set, exported }) {
           ))}
         </div>
       </main>
+      {library && (
+        <Library onClose={() => setLibrary(false)} onSelect={(item) => {
+          setLibrary(false);
+          setBusy(item.name);
+          send("selectBank", { index: item.index });
+        }} />
+      )}
       {rebinding && (
         <SlotDialog
           control={rebinding}

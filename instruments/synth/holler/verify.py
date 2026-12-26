@@ -1,0 +1,164 @@
+"""Exercise the packaged instrument, including native and Wasm VST3 paths."""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import numpy as np
+from mido import Message
+from pedalboard import load_plugin
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "tests"))
+import f308
+import f308_bench as bench
+import f308_music as music
+from loudness import measure
+
+
+def phrase(notes, seconds, extra=()):
+    events = list(extra)
+    for t, k, v, length in notes:
+        music.note(events, t, k, v, length)
+    return music.sort(events), seconds
+
+
+def check(args, tmp):
+    bank = json.loads(args.package.read_bytes())
+    assert bank["defaultPreset"] == bank["presets"][0]["id"] == "call"
+    assert len(bank["controls"]) == len(bank["presets"][0]["values"])
+    output = {}
+
+    def make(index=0, **changes):
+        return f308.make(args.package, index, changes, args.vst)
+
+    def play(perf, index=0, **changes):
+        return f308.render(make(index, **changes), perf, 48000, 128)
+
+    # A new line, including overlapped different notes, a quick same-key
+    # retrigger, a very soft attack and a long release.
+    line = phrase(
+        [
+            (0, 71, 81, 0.173),
+            (0.34, 80, 101, 0.32),
+            (0.51, 65, 89, 0.2),
+            (0.96, 74, 119, 0.126),
+            (1.1, 74, 105, 0.29),
+            (1.72, 83, 52, 0.46),
+        ],
+        9,
+    )
+    restored = load_plugin(str(args.vst.resolve()))
+    presets = {}
+    for i, item in enumerate(bank["presets"]):
+        plug = make(i)
+        restored.preset_data = plug.preset_data
+        x = f308.render(plug, line)
+        y = f308.render(restored, line)
+        diff = float(np.max(abs(x - y)))
+        peak = float(np.max(abs(x)))
+        tail = float(np.max(abs(x[:, -4800:])))
+        assert diff < 2e-6 and 0.001 < peak < 0.96 and tail < 1e-4, (
+            item["id"],
+            diff,
+            peak,
+            tail,
+        )
+        assert all(f308.rms(x - z) > 0.001 * f308.rms(x) for z in presets.values())
+        presets[item["id"]] = x
+        output[item["id"]] = {"peak": peak, "tail": tail, "recall": diff}
+    assert not make()([], duration=0.32, sample_rate=48000).any()
+    assert not make(level=0)(line[0], duration=2, sample_rate=48000).any()
+    single = phrase([(0, 76, 101, 0.167)], 1.6)
+    mono = play(single, width=0)
+    assert np.array_equal(mono[0], mono[1])
+    dry = play(single, 1)
+    assert np.max(abs(dry[:, -4800:])) < 1e-6
+    assert np.max(abs(play(single)[:, -4800:])) > 0.0001
+    changes = {}
+    base = play(single)
+    for c in bank["controls"]:
+        name = c["id"]
+        if name == "level":
+            continue
+        test = play(single, **{name: 0})
+        changes[name] = float(f308.rms(test - base) / f308.rms(base))
+        assert changes[name] > 0.0001, name
+    output["control_delta"] = changes
+    velocities = [
+        float(f308.db(f308.rms(play(phrase([(0, 79, v, 0.3)], 0.8)))))
+        for v in (1, 32, 64, 96, 127)
+    ]
+    assert np.all(np.diff(velocities) > 0.5)
+    output["velocity_db"] = velocities
+    for control in (1, 64):
+        cc = Message("control_change", control=control, value=127, time=0.015)
+        off = cc.copy(value=0, time=0.42)
+        mod = play((music.sort(single[0] + [cc, off]), single[1]))
+        assert f308.rms(mod - base) > 0.0001, control
+    bend = Message("pitchwheel", pitch=6500, time=0.08)
+    assert f308.rms(play((music.sort(single[0] + [bend]), single[1])) - base) > 0.0001
+    stress = phrase(
+        [
+            (0.049 * i, (i * 7 + j * 11) % 128, 127, 0.68)
+            for i in range(44)
+            for j in range(5)
+        ],
+        11,
+    )
+    for n in (0, 100):
+        settings = {c["id"]: n for c in bank["controls"]} | {"level": 100}
+        x = play(stress, **settings)
+        assert np.max(abs(x)) < 0.95 and np.max(abs(x[:, -2400:])) < 0.0001
+        output[f"full_range_{n}"] = float(np.max(abs(x)))
+
+    # Strip native code from a temporary test fixture, leaving exactly the
+    # Wasm module shipped with the instrument.
+    for m in bank["modules"].values():
+        m["bitcode"] = {}
+    wasm = tmp / "portable.kotone"
+    wasm.write_text(json.dumps(bank), encoding="utf8")
+    y = f308.render(f308.make(wasm, 0, {}, args.vst), line)
+    error = float(f308.rms(y - presets["call"]) / f308.rms(presets["call"]))
+    output["wasm_relative_rms"] = error
+    assert error < 0.02, error
+    bench.prepare(tmp / "voice.state", make())
+    results = []
+    for rate in (44100, 48000, 96000):
+        previous = None
+        for block in (64, 256):
+            timing, audio = bench.run(
+                args.host,
+                args.vst,
+                tmp / "voice.state",
+                tmp / "probe.f32",
+                line,
+                rate,
+                block,
+                1,
+            )
+            if previous is not None:
+                assert float(np.max(abs(audio - previous))) < 1e-5
+            previous = audio
+            if rate == 48000 and block == 256:
+                output["probe_48k"] = measure(tmp / "probe.f32")
+            results.append(timing)
+    output["callbacks"] = results
+
+    return output
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("package", type=Path)
+    parser.add_argument("--vst", type=Path, default=f308.VST)
+    parser.add_argument("--host", type=Path, default=bench.HOST)
+    parser.add_argument("--out", type=Path)
+    args = parser.parse_args()
+    with TemporaryDirectory() as work:
+        result = json.dumps(check(args, Path(work)), indent=2)
+        print(result)
+        if args.out:
+            args.out.write_text(result + "\n", encoding="utf8")

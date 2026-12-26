@@ -1,0 +1,288 @@
+"""Alloy listening-range, control, recall and backend checks in the actual VST3."""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import numpy as np
+from mido import Message
+from pedalboard import load_plugin
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "tests"))
+import f308
+import f308_bench as bench
+import f308_music as music
+
+SR = 48000
+
+
+def level(x):
+    return round(float(f308.db(f308.rms(x))), 3)
+
+
+def score(notes, end, extra=()):
+    events = list(extra)
+    for n in notes:
+        music.note(events, *n)
+    return music.sort(events), end
+
+
+def exercise():
+    # Independent test fixture. Vary roots, interval, velocity and articulation.
+    step = 60 / 128 / 2
+    pairs = [
+        (r, r + d)
+        for r, d in [
+            (42, 7),
+            (42, 7),
+            (39, 12),
+            (46, 8),
+            (44, 7),
+            (40, 7),
+            (47, 7),
+            (45, 12),
+            (41, 7),
+            (36, 12),
+            (43, 7),
+            (43, 7),
+        ]
+    ]
+    notes = [
+        (0.013 + i * step, k, 48 if j else 100, step - 0.009)
+        for i, pair in enumerate(pairs)
+        for j, k in enumerate(pair)
+    ]
+    notes += [(3.03, 38, 106, 0.94), (3.03, 45, 94, 0.94)]
+    return score(notes, 4.6)
+
+
+def stress():
+    return score(
+        [
+            (i * 0.057, k + i % 5, 127, 0.37)
+            for i in range(34)
+            for k in (29, 36, 41, 47)
+        ],
+        4,
+    )
+
+
+def bands(x, sr=SR):
+    f = np.fft.rfftfreq(x.shape[1], 1 / sr)
+    stereo = np.abs(np.fft.rfft(x, axis=-1)) ** 2
+    ms = np.abs(np.fft.rfft(np.array([x[0] + x[1], x[0] - x[1]]) / 2, axis=-1)) ** 2
+
+    def power(lo, hi, spec=stereo):
+        return float(spec[..., (f >= lo) & (f < hi)].sum())
+
+    def ratio(a, b):
+        return round(float(10 * np.log10(max(1.0e-15, a / b))), 2)
+
+    mid = power(400, 1800)
+    return {
+        "sub": ratio(power(0, 120), mid),
+        "low": ratio(power(200, 400), mid),
+        "edge": ratio(power(1800, 4000), mid),
+        "sheen": ratio(power(4000, 8000), mid),
+        "top": ratio(power(8000, 14000), mid),
+        "side_low": ratio(power(180, 380, ms[1]), power(180, 380, ms[0])),
+        "fold": ratio(ms[0].sum(), ms.sum()),
+    }
+
+
+def verify(args, folder):
+    bank = json.loads(args.package.read_bytes())
+    assert bank["instrumentId"] == "music.alloy.drop-midbass.20261225"
+    assert bank["presets"][0]["id"] == bank["defaultPreset"]
+    assert bank["presets"][0]["values"] == {
+        c["id"]: c["default"] for c in bank["controls"]
+    }
+
+    def make(i=0, **params):
+        return f308.make(args.package, i, params, args.vst)
+
+    def render(performance=None, i=0, **params):
+        return f308.render(make(i, **params), performance or exercise(), SR, 128)
+
+    report = {"presets": {}, "drive": {}, "changes": {}, "callbacks": []}
+    restored = load_plugin(str(args.vst.resolve()))
+    presets = []
+    for i, preset in enumerate(bank["presets"]):
+        p = make(i)
+        restored.preset_data = p.preset_data
+        x = f308.render(p, exercise(), SR, 128)
+        y = f308.render(restored, exercise(), SR, 128)
+        assert np.max(abs(x - y)) < 1.0e-6
+        assert np.max(abs(x[:, -2400:])) < 1.0e-5
+        assert np.max(abs(x)) < 0.931
+        assert all(level(x - old) > level(x) - 28 for old in presets)
+        presets.append(x)
+        stats = bands(x)
+        report["presets"][preset["id"]] = dict(
+            rms=level(x), peak=float(np.max(abs(x))), **stats
+        )
+        print(preset["id"], report["presets"][preset["id"]], flush=True)
+        assert stats["sub"] < -26
+        assert -19 < stats["low"] < -3
+        assert -21 < stats["sheen"] < -5
+        assert stats["fold"] > -3.6
+    plain = presets[0]
+    assert bands(plain)["side_low"] < -25
+    assert not make()([], duration=0.2, sample_rate=SR).any()
+    assert not make(level=0)(exercise()[0], duration=1, sample_rate=SR).any()
+    mono = render(width=0)
+    assert np.array_equal(*mono)
+
+    # Relative loudness, overload and sound change across the full sweep.
+    drive = []
+    for n in (0, 15, 32, 50, 65, 80, 100):
+        x = render(drive=n)
+        report["drive"][n] = dict(rms=level(x), **bands(x))
+        drive.append(x)
+    values = list(report["drive"].values())
+    print("drive", report["drive"], flush=True)
+    assert np.ptp([v["rms"] for v in values]) < 1.65
+    assert np.ptp([v["low"] for v in values]) < 2.5
+    assert all(v["edge"] < -3.2 and v["top"] < -10 for v in values)
+    assert level(drive[2] - drive[0]) - level(drive[0]) > -20
+    assert level(drive[-1] - drive[0]) - level(drive[0]) > -12
+    for k, v in {
+        "body": 90,
+        "stack": 0,
+        "bite": 95,
+        "silk": 92,
+        "air": 10,
+        "grain": 0,
+        "strike": 0,
+        "hold": 3,
+        "release": 75,
+        "motion": 0,
+        "width": 0,
+        "level": 36,
+    }.items():
+        x = mono if k == "width" else render(**{k: v})
+        change = round(level(plain - x) - level(plain), 2)
+        report["changes"][k] = change
+        assert change > -38, (k, change)
+        if k == "silk":
+            assert bands(x)["edge"] < bands(plain)["edge"] - 1
+        elif k == "air":
+            assert bands(x)["sheen"] < bands(plain)["sheen"] - 2
+
+    # The same sustained key has stable harmonics around 247 and 330 Hz.
+    # Positive Body must lift the latter without bringing up the former.
+    test_note = score([(0, 40, 105, 1.5)], 1.75)
+
+    def body_levels(setting):
+        x = render(test_note, body=setting).mean(axis=0)[SR // 4 : 5 * SR // 4]
+        spectrum = abs(np.fft.rfft(x * np.hanning(len(x))))
+        return 20 * np.log10(spectrum[[247, 330]])
+
+    gains = body_levels(90) - body_levels(52)
+    report["body_boost_db"] = dict(
+        zip(("247Hz", "330Hz"), gains.round(2).tolist(), strict=True)
+    )
+    print("Body 52 to 90", report["body_boost_db"], flush=True)
+    assert abs(gains[0]) < 0.3 and gains[1] > 4, gains
+
+    # Every bass key must speak with and without the light upper voice.
+    response = []
+    for interval in (0, 7, 12):
+        keys = list(range(30, 50))
+        line = [(i * 0.32, k, 100, 0.245) for i, k in enumerate(keys)]
+        if interval:
+            line += [(t, k + interval, 48, length) for t, k, v, length in line]
+        x = render(score(line, len(keys) * 0.32))
+        for note, sound in zip(keys, np.split(x, len(keys), axis=1)):
+            row = dict(key=note, interval=interval, rms=level(sound), **bands(sound))
+            response.append(row)
+            assert row["sub"] < -28 and row["fold"] > -4, row
+            assert -20 < row["sheen"] < -5, row
+    report["scan"] = response
+    print(
+        "key scan",
+        min(v["rms"] for v in response),
+        max(v["rms"] for v in response),
+        flush=True,
+    )
+    assert np.ptp([v["rms"] for v in response]) < 4.0
+    values = (1, 32, 64, 96, 127)
+    rising = score([(i * 0.5, 43, v, 0.25) for i, v in enumerate(values)], 2.5)
+    report["velocity"] = [level(a) for a in np.split(render(rising), 5, axis=1)]
+    assert min(np.diff(report["velocity"])) > 1
+
+    short = [(0, 43, 102, 0.11)]
+    cc = lambda t, k, v: Message("control_change", time=t, control=k, value=v)
+    natural = render(score(short, 1))
+    held = render(score(short, 1, [cc(0, 64, 127), cc(0.65, 64, 0)]))
+    assert level(held[:, 16000:26000]) > level(natural[:, 16000:26000]) + 40
+    assert np.max(abs(held[:, -2000:])) < 1.0e-5
+    mod = render(score(short, 1, [cc(0, 1, 127)]))
+    assert bands(mod)["top"] > bands(natural)["top"] + 1.5
+    bend = [Message("pitchwheel", time=0, pitch=8191)]
+    bent = render(score([(0, 43, 105, 0.9)], 1, bend), motion=0, width=0, grain=0)
+    # The played fundamental is intentionally absent. Measure its third harmonic.
+    y = bent[0, 9600:40000]
+    spectrum = np.abs(np.fft.rfft(y * np.hanning(y.size), 131072))
+    hz = np.fft.rfftfreq(131072, 1 / SR)
+    zone = (hz > 302) & (hz < 360)
+    report["bend_hz"] = float(hz[zone][np.argmax(spectrum[zone])])
+    assert abs(report["bend_hz"] - 330) < 0.65
+    maximum = {k["id"]: 100 for k in bank["controls"]}
+    stress_keys = score([(n * 0.017, n, 127, 0.36) for n in range(128)], 5)
+    hot = render(stress_keys, **maximum)
+    report["stress_peak"] = float(np.max(abs(hot)))
+    assert report["stress_peak"] < 0.931 and abs(hot[:, -2400:]).max() < 1.0e-5
+
+    # Use the same VST process API with and without the native module.
+    bank["modules"]["alloy"]["bitcode"] = {}
+    wasm = folder / "Wasm.kotone"
+    wasm.write_text(json.dumps(bank), encoding="utf-8")
+    references = {}
+    for path in (args.package, wasm):
+        state = folder / "test.state"
+        bench.prepare(state, f308.make(path, vst=args.vst))
+        for rate, block, dense in [
+            (48000, 128, False),
+            (48000, 75, False),
+            (44100, 256, False),
+            (96000, 256, False),
+            (48000, 128, True),
+        ]:
+            stats, audio = bench.run(
+                args.host,
+                args.vst,
+                state,
+                folder / "out.f32",
+                stress() if dense else exercise(),
+                rate,
+                block,
+                2,
+            )
+            reference = references.setdefault((rate, dense), audio)
+            diff = level(audio - reference) - level(reference)
+            stats.update(wasm=path == wasm, dense=dense, diff_db=round(diff, 2))
+            print(stats, flush=True)
+            report["callbacks"].append(stats)
+            assert diff < -55
+    return report
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("package", type=Path)
+    cli.add_argument("--vst", type=Path, default=f308.VST)
+    cli.add_argument("--host", type=Path, default=bench.HOST)
+    cli.add_argument("--report", type=Path, required=True)
+    args = cli.parse_args()
+    with TemporaryDirectory() as tmp:
+        report = verify(args, Path(tmp))
+    args.report.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print("Passed", args.report)
+
+
+if __name__ == "__main__":
+    main()

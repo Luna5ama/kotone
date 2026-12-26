@@ -105,20 +105,10 @@ def header(folder, build):
     )
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "reference", nargs="?", type=Path, help="ref-KEY-VELOCITY.npy folder"
-    )
-    parser.add_argument("--out", type=Path, default=out / "Piano.kotone")
-    parser.add_argument(
-        "--wasm-only", action="store_true", help="Omit optional native bitcode"
-    )
-    args = parser.parse_args()
-    build = root / "build" / ("piano-fit" if args.reference else "piano-demo")
+def package(build, dest, reference=None, wasm_only=False):
     build.mkdir(parents=True, exist_ok=True)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    header(args.reference, build)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    header(reference, build)
     controls = [
         control(
             "felt",
@@ -150,6 +140,20 @@ if __name__ == "__main__":
             ("Open lid", [1.4, 1, 1.2, 1.22, 0.51, 0, 1.1]),
         ],
         build,
-        args.out,
-        wasm_only=args.wasm_only,
+        dest,
+        wasm_only=wasm_only,
     )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "reference", nargs="?", type=Path, help="ref-KEY-VELOCITY.npy folder"
+    )
+    parser.add_argument("--out", type=Path, default=out / "Piano.kotone")
+    parser.add_argument(
+        "--wasm-only", action="store_true", help="Omit optional native bitcode"
+    )
+    args = parser.parse_args()
+    folder = root / "build" / ("piano-fit" if args.reference else "piano-demo")
+    package(folder, args.out, args.reference, args.wasm_only)

@@ -143,18 +143,21 @@ export class Rack {
     dial.setAttribute("aria-valuemax", c.max);
     dial.title = c.description || label;
     element("span", label + (c.unit ? " · " + c.unit : ""), el);
-    const input = element("input", null, el);
+    const input = element(c.steps ? "select" : "input", null, el);
     input.setAttribute("aria-label", label);
-    Object.assign(input, { type: "number", min: c.min, max: c.max, step: "any" });
+    if (c.steps) options(input, c.steps.map((name, i) => [c.min + i, name]));
+    else Object.assign(input, { type: "number", min: c.min, max: c.max, step: "any" });
     const fraction = (value) =>
       c.curve === "log" ? Math.log(value / c.min) / Math.log(c.max / c.min) : (value - c.min) / (c.max - c.min);
     const update = (value, send = true) => {
       if (!Number.isFinite(value)) value = this.values[c.id];
       value = clamp(value, c.min, c.max);
+      if (c.steps) value = Math.round(value);
       this.values[c.id] = value;
       dial.style.setProperty("--angle", fraction(value) * 270 + "deg");
       input.value = Number(value.toPrecision(6));
       dial.setAttribute("aria-valuenow", input.value);
+      if (c.steps) dial.setAttribute("aria-valuetext", c.steps[value - c.min]);
       if (send) this.audio.synth?.control(c.id, value);
     };
     const slide = (f) => update(c.curve === "log" ? c.min * (c.max / c.min) ** f : c.min + f * (c.max - c.min));
@@ -169,12 +172,10 @@ export class Rack {
     dial.onkeydown = (e) => {
       if (!e.key.startsWith("Arrow")) return;
       e.preventDefault();
-      slide(
-        fraction(this.values[c.id]) +
-          (["ArrowUp", "ArrowRight"].includes(e.key) ? 1 : -1) * (e.shiftKey ? 0.001 : 0.01),
-      );
+      const step = c.steps ? 1 / (c.max - c.min) : e.shiftKey ? 0.001 : 0.01;
+      slide(fraction(this.values[c.id]) + (["ArrowUp", "ArrowRight"].includes(e.key) ? step : -step));
     };
-    input.onchange = () => update(input.valueAsNumber);
+    input.onchange = () => update(Number(input.value || NaN));
     input.onkeydown = (e) => {
       if (e.key === "Enter") input.blur();
     };

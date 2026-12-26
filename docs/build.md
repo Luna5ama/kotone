@@ -1,5 +1,52 @@
 # 构建与编写乐器
 
+## 完整包构建
+
+版本号统一维护在 [Version.h](../src/Version.h)。发行包文件名、插件面板、宿主版本和 Windows 文件属性自动同步。插件文件名固定为 `Kotone.vst3`。
+
+准备下文列出的声音设计工具、NumPy、Windows x64 SDK 与 Visual Studio C++ 工具链。双击仓库根目录的 [Build-Kotone.cmd](../Build-Kotone.cmd) 即可重建插件与整库。也可以从 PowerShell 7 运行。
+
+```powershell
+python tools/release.py --list
+./Build-Kotone.cmd
+```
+
+输出为 `build/Kotone-v<版本号>-Win64.zip`。解压得到单层 `Kotone/`，只有 `Kotone.vst3`、`LLVM-C.dll`、`LICENSE.txt`、`Instruments/library.json` 和 `Instruments/<分类>/*.kotone`。分类由 `tools/release.py` 的 `CATEGORIES` 指定，未指定的音色放入 Other。脚本只打包本次构建的文件。每个入口独立输出，重名、重复乐器 ID、缺少参数或构建失败时保留旧 ZIP。脚本不改 DAW 安装。用 `--out 路径.zip` 可以另存。安装后重启正在使用旧插件的宿主。
+
+脚本使用环境变量 `CMAKE` 和 `KOTONE_SDKS`、PATH 里的 CMake 或已有 `build/host/CMakeCache.txt`。也可在仓库根新建不进版本库的 `kotone.local.json`，填写本机路径。
+
+```json
+{"cmake":"C:/tools/cmake/bin/cmake.exe","sdks":"D:/audio-sdk"}
+```
+
+本地拟合参数和第三方模型头文件仅用于编译。迁移到新检出时保留以下输入，避免用不同模型的中间结果替代。缺失时编译会失败。它们都不单独进入发行包。
+
+| 目录 | 本机输入 |
+| --- | --- |
+| `instruments/piano/.local/` | [F308 校准](f308.md)最后生成的 `F308Modes.h` |
+| `instruments/piano/d274/.local/` | D-274 Resonance 的 `D274Modes.h`、`BridgeRise.h`、`CaseModes.h`、`StrikeLevel.h`、`VoiceBalance.h` |
+| `instruments/pluck/frisbee/.local/` | 对应 1.1 版的 `Voice.h` 和 `Profile.h` |
+
+### 新检出复用已发行的模型
+
+没有上述本机输入时，可从自己信任的完整 Kotone 发行包复用 F308、D274 和跳珠。其余乐器和插件仍从当前源码构建。复用会保留原包中这三件乐器的声音、名称与预设，修改它们的源码后应使用本机输入重新编译。
+
+```powershell
+python tools/release.py --reuse-banks D:/releases/Kotone-Library-Win64.zip --out build/rebuilt.zip
+```
+
+脚本按文件名查找音色并校验乐器 ID，兼容平铺和分类目录。缺失、重名或 ID 不符时终止。只构建网页播放器可直接使用 [网页构建说明](web.md) 中的 `--release`，无需本机模型和 VST3 SDK。
+
+### 新增音色
+
+按[乐器目录约定](../instruments/AGENTS.md)放在 `instruments/<类型>/` 或其子目录。每件选一种入口。
+
+- `build.py` 或 `build_*.py` 接收 `--out 目录`，把最终 `.kotone` 直接写到该目录。适合 Rust、定制表生成和多步骤建模。脚本从仓库根启动，按自身路径定位源码。
+- `名称.instrument.json` 使用下文的乐器清单，去掉 `modules`。每个结构对应同级的 `<结构ID>.cpp`，额外头文件可放同级 `.local/`。格式 2 生成 Wasm 和原生 Bitcode，格式 1 仅为保留旧主奏的原生 ABI。
+- 单独放入已完成的 `.kotone`，原样验证并收录。只使用可信来源的构建脚本和乐器。
+
+隐藏目录、`build/` 和 `__pycache__/` 不参加扫描。默认预设和音量属于各乐器自身的构建输入。`tools/factory.py` 仅保存已有乐器的特殊校准配方。新增乐器无需在这里登记。网页播放器的固定分享编号另行维护。
+
 ## 声音设计工具链
 
 从仓库根目录执行。准备 Python 3.12+、Node.js 22+、Clang 22.1.8（含 wasm-ld）和支持 2024 edition 的 Rust。首次编译 C++ 会下载并校验 WASI SDK 35 sysroot，也可设置 WASI_SYSROOT 指向已有的 sysroot。Node.js 用于打包时验证模块，无需 npm 依赖。只有[插件面板](#插件面板)会用 npm 安装依赖。
@@ -113,15 +160,30 @@ extern "C" void kotone_v1(void* state, float* left, float* right,
 - 模块必须提供确定的 ABI 和有效代码。宿主可从 Windows UCRT 解析数学函数。外部依赖需在打包前闭合。仅在入口本身可重定向时设置 dsp.portableEntry。LLVM ORC 在装载时进行本机编译，进程内复用最近八个模块。未实现跨进程目标缓存。当前编译可能短暂阻塞加载界面。
 - 只加载可信代码。清单检查不能保证二进制的正确性，错误的模块可能导致 DAW 退出。音频回调不应分配内存、阻塞或访问文件。
 
+## 挡位控件与爬音
+
+控件加上 `steps` 就成为挡位滑杆。`min` 到 `max` 的每个整数对应一个标签，数量必须一致，曲线用 `linear`。DSP 收到四舍五入后的整数。面板显示刻度，DAW 自动化显示标签，网页显示为下拉框。旧版插件会忽略 `steps`，显示成普通滑杆。
+
+```json
+{"id":"rate","type":"steps","steps":["1/4","1/8","1/16"],"min":0,"max":2,"default":2}
+```
+
+[arp.h](../instruments/arp.h) 提供爬音的节拍、走向、音长、摇摆和左右交替，[tools/arp.py](../tools/arp.py) 生成对应的七个控件。它们排在面板最前面，语义 ID 固定，在两件爬音乐器之间切换时自动化仍然对应。用法写在头文件开头，完整例子见 [Scatter](../instruments/synth/scatter/)。`python tests/arp.py` 只需 clang++，检查顺序、换挡、和弦切换、踏板和不同缓冲长度。
+
 ## 出厂响度
 
-Glass、Piano 和 木鸣 Timber 在合成算法的立体声输出端使用固定增益。F308 和 Luce II 的构建器直接设置输出旋钮和预设。F308 中间模型拟合录音时使用 `--reference-level` 保留参考电平，最终模型再应用出厂电平。
+Glass、Piano 和 木鸣 Timber 在立体声输出端使用固定增益。F308、Luce II、萤簧和绒林的构建器调用 `tools/factory.py`。F308 中间模型拟合录音时使用 `--reference-level` 保留参考电平，最终模型再应用出厂设置。D-274 和两款旧版主奏在完整包构建时从源码与本机参数重建，也能单独从已有成品导入。
 
-已有成品时，按下面的方式导入。示例中的 `originals` 表示本地存放原始乐器的目录。可单独指定其中任一件。工具按包内的乐器标识识别型号，保留 Wasm 和各平台的 Bitcode，调整默认输出和各预设，保留预设间的增益差。重复执行同一配方不会叠加增益。
+示例中的 `originals` 指本地原始乐器目录。可单独指定其中任一件。导入器按 ID 识别乐器，保留已有模块。新版默认预设按 `STUDIO` 设置音色和固定输出。Classic 保存上一版校准后的默认音色，其余原预设延续此前的相对增益。重复导入不会叠加增益。Luce II、萤簧和绒林要重新编译才能增加泛音与合唱，直接导入缺少相应 DSP 的旧包只校准电平。Insert • External FX 保留新声源并关闭内置合唱和空间。
 
 ```powershell
-python tools/factory.py "originals/F308 Model.kotone" "originals/D274 - Resonance.kotone" originals/Luce-II.kotone originals/LumeReed.kotone originals/LumeGrove.kotone
+python tools/factory.py "originals/F308 Model.kotone" "originals/D274 - Resonance.kotone"
+python instruments/violin/build_arco.py --out build/dist
+python instruments/pluck/lumereed/build.py --out build/dist
+python instruments/synth/lumegrove/build.py --out build/dist
 npm --prefix src/web run build
+# 可选的 Windows VST3 专用乐器，单独存放，保留旧格式。
+python tools/factory.py "originals/Frisbee Natural.kotone" "originals/Frontline Direct.kotone" --out build/vst-only
 ```
 
 VST3 直接打开 `build/dist/` 下的乐器，网页使用同一份包裁去 Bitcode 的副本。已经保存的工程快照、试听链接中的自定义旋钮和播放器主音量继续生效。D-274 等乐器的资料来源和改动说明见[乐器署名](../instruments/CREDITS.txt)。
@@ -131,7 +193,9 @@ VST3 直接打开 `build/dist/` 下的乐器，网页使用同一份包裁去 Bi
 按 [F308 验收说明](f308.md)构建测试宿主，准备 Kotone VST3、网页的 Node 依赖和带 ebur128 的 FFmpeg。运行以下命令测量乐器的原始立体声输出。
 
 ```powershell
-$files = (Get-ChildItem -Path build/dist/*.kotone).FullName
+$files = @(Get-ChildItem -Path build/dist/*.kotone).FullName
+if (Test-Path build/vst-only) { $files += @(Get-ChildItem -Path build/vst-only/*.kotone).FullName }
+python tests/factory_bank.py @files
 python tests/loudness.py @files --jobs 4
 ```
 

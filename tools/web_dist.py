@@ -85,9 +85,11 @@ if __name__ == "__main__":
             # Never copy host files or native-only instruments to the site.
             dist = Path(tmp)
             with ZipFile(args.release) as archive:
+                banks = {Path(n).name: n for n in archive.namelist()
+                         if n.startswith("Kotone/Instruments/") and n.endswith(".kotone")}
                 for name, *_ in CORE + EXTRAS:
                     filename = name + ".kotone"
-                    (dist / filename).write_bytes(archive.read("Kotone/Instruments/" + filename))
+                    (dist / filename).write_bytes(archive.read(banks[filename]))
         if args.player:
             defaults = catalog(dist)
             args.instruments = [

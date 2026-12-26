@@ -1,5 +1,16 @@
 // Panel strings. English keys double as the fallback language.
 const zh = {
+  Category: "分类",
+  Library: "音色库",
+  "Search instruments": "搜索音色",
+  "All": "全部",
+  Pianos: "钢琴", Strings: "弦乐", Orchestral: "管弦乐", Plucks: "拨弦",
+  Leads: "主奏", Bass: "贝斯", Vocals: "人声", Pads: "铺底",
+  Bells: "钟铃", Arps: "琶音", Other: "其他",
+  "{0} presets": "{0} 个预设",
+  "No matching instruments": "没有匹配的音色",
+  "Install the Instruments folder next to Kotone.vst3.": "请将 Instruments 文件夹放到 Kotone.vst3 旁边。",
+  Close: "关闭",
   Open: "打开",
   Export: "导出",
   More: "更多",

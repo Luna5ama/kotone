@@ -292,6 +292,47 @@ struct Panel : std::enable_shared_from_this<Panel> {
           wide(msg.dump(-1, ' ', false, Json::error_handler_t::replace))
               .c_str());
   }
+  // Only indices into this native snapshot can be selected by the page.
+  std::vector<fs::path> banks;
+  void sendLibrary() {
+    banks.clear();
+    auto root = folder() / L"Instruments";
+    std::ifstream file(root / L"library.json", std::ios::binary);
+    auto catalog = file ? Json::parse(file, nullptr, false) : Json();
+    Json items = Json::array();
+    std::error_code ec;
+    fs::recursive_directory_iterator it(
+        root, fs::directory_options::skip_permission_denied, ec), end;
+    for (; !ec && it != end; it.increment(ec)) {
+      if (it.depth() >= 1)
+        it.disable_recursion_pending();
+      auto path = it->path();
+      auto attrs = GetFileAttributesW(path.c_str());
+      if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        it.disable_recursion_pending();
+        continue;
+      }
+      if ((attrs & FILE_ATTRIBUTE_DIRECTORY) ||
+          _wcsicmp(path.extension().c_str(), L".kotone"))
+        continue;
+      auto filename = utf8(path.filename().wstring());
+      auto category = it.depth() ? utf8(path.parent_path().filename().wstring()) : "Other";
+      Json item = {{"index", banks.size()}, {"file", filename},
+                   {"category", category}, {"name", utf8(path.stem().wstring())},
+                   {"active", s->source == path}};
+      if (catalog.contains(filename)) {
+        auto &meta = catalog.at(filename);
+        if (meta.contains("name") && meta["name"].is_string())
+          item["name"] = meta["name"];
+        if (meta.contains("presets") && meta["presets"].is_number_unsigned())
+          item["count"] = meta["presets"];
+      }
+      banks.push_back(path);
+      items.push_back(std::move(item));
+    }
+    send({{"type", "library"}, {"items", items}, {"folder", utf8(root.wstring())}});
+  }
+
   void sendState() {
     if (!ready)
       return;
@@ -385,6 +426,11 @@ struct Panel : std::enable_shared_from_this<Panel> {
       RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Kotone", L"Theme",
                       REG_DWORD, &value, sizeof value);
       applyTheme();
+      sendState();
+    } else if (type == "library") {
+      sendLibrary();
+    } else if (type == "selectBank") {
+      s->load(banks.at(m.at("index").get<size_t>()));
       sendState();
     } else if (type == "load") {
       s->load(wide(m.at("path")));

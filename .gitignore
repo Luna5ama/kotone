@@ -20,3 +20,7 @@ __pycache__/
 *.pyc
 /src/web/node_modules/
 /src/editor/node_modules/
+
+# Machine-local model parameters and SDK paths, never release inputs from a DAW.
+/instruments/**/.local/
+/kotone.local.json

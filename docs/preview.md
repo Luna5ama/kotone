@@ -2,7 +2,9 @@
 
 ## 在 DAW 中演奏
 
-关闭需要更新的宿主后，将插件目录 Kotone 整个复制到 Windows 的 VST3 目录。常见路径为 `C:\Program Files\Common Files\VST3\Kotone`。格式 2 只需 Kotone.vst3。可选的 LLVM-C.dll 与插件放在同一目录，启用本机 Bitcode 和旧包兼容。乐器目录可以放在其他位置。扫描 VST3 乐器，添加 Kotone，把一个 .kotone 文件从资源管理器拖到面板上，或点「打开」。首次打开内置 Glass FM。
+关闭需要更新的宿主后，将插件目录 Kotone 整个复制到 Windows 的 VST3 目录。常见路径为 `C:\Program Files\Common Files\VST3\Kotone`。格式 2 只需 Kotone.vst3。可选的 LLVM-C.dll 与插件放在同一目录，启用本机 Bitcode 和旧包兼容。保留插件旁的 `Instruments` 文件夹及其中的分类目录和 `library.json`。扫描 VST3 乐器，添加 Kotone，首次打开使用内置 Glass FM。
+
+点「音色库」按分类筛选，或输入中英文音色名、类别或文件名。点选乐器后，主面板的预设列表会随之切换。每次打开音色库都会重新扫描 `Instruments` 和它的一级子目录。没有索引的文件按文件名显示，根目录里的音色归入「其他」。其他位置的文件仍可拖入或点「打开」载入。
 
 乐器会执行本机代码。只打开自己制作或确认可信的乐器文件。这个试用版未签名，无进程隔离。VST 是 Steinberg Media Technologies GmbH 的商标。
 
@@ -27,9 +29,13 @@
 | Luce-Violin | Arco 适合钢琴 MIDI。用 Cantabile 弹连音，调制轮可加深揉弦。 |
 | LumeReed | 萤簧。用 Glow 调整泛音，试着按住和弦并推起调制轮。 |
 | LumeGrove | 绒林。Root 控制低弦，Choir 控制稍后浮出的合声。 |
+| Ebon | 沉键。弹低音并叠高八度，侧链照常加在后面。Body 和 Unison 控制厚度，Weight 默认为零，低频留给单独的 Sub。 |
+| Scatter | 碎步。按住和弦，用 Rate 换挡，Gate 调音长，Spread 控制左右交替。失真和均衡已在音色里。 |
+| 跳珠 Ricochet | 默认 Natural，保留七个拨弦预设。需要同目录的 LLVM-C.dll。 |
+| 锋芒 Edge | 默认 Direct，可切换 Dry 和 Silk。需要同目录的 LLVM-C.dll。 |
 
 内置乐器按[统一的出厂电平](build.md#出厂响度)打包。要在旧工程里试听新电平，先保留工程副本，再重新打开新版乐器包。
 
 ## 范围
 
-已用独立 VST3 宿主检查有无 LLVM 动态库时的音频和工程恢复，并验证了隐藏面板的预设、重载与重绑。尚未在 FL Studio 内验收。建议先在工程副本试用。
+已用独立 VST3 宿主检查有无 LLVM 动态库时的音频和工程恢复，并在隐藏桌面上验证了真实面板的拖放、预设、重载与重绑。0.2.0 已在 FL Studio 2026 内验收旧工程恢复、发声、面板重开和从外部拖入音色。0.3.0 已用 FL Studio 2026 后台导出验收旧工程恢复，以及 Scatter 跟随工程速度并逐步左右交替。首次使用建议先在工程副本试用。

@@ -1,0 +1,51 @@
+"""Check the revised factory banks, including re-import, using the delivered files."""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from factory import LEGACY, LEVELS, STUDIO, prepare
+
+
+def check(path, folder):
+    data = json.loads(path.read_bytes())
+    key = data["instrumentId"]
+    if key not in LEVELS:
+        return False  # These instruments have fixed gain in the DSP.
+    name, gain, _, level = LEVELS[key]
+    bank = {p["id"]: p["values"] for p in data["presets"]}
+    assert len(bank) == len(data["presets"]), name
+    default = bank[data["defaultPreset"]]
+    controls = data["controls"]
+    for c in controls:
+        if c["id"] == gain or name in STUDIO:
+            assert c["default"] == default[c["id"]], (name, c["id"])
+        for values in bank.values():
+            assert c["min"] <= values[c["id"]] <= c["max"], (name, c["id"])
+    if key in LEGACY:
+        assert data["formatVersion"] == 1 and default[gain] == level
+    else:
+        assert data["formatVersion"] == 2 and bank["classic"][gain] == level
+        assert default.items() >= STUDIO[name].items(), name
+        if "ensemble" in STUDIO[name]:
+            assert [c["id"] for c in controls[-2:]] == ["harmonics", "ensemble"]
+            assert bank["classic"]["harmonics"] == bank["classic"]["ensemble"] == 0
+            room = "space" if "space" in default else "room"
+            assert bank["insert"] == default | {"ensemble": 0, room: 0}
+            assert default["harmonics"] > 0 and default["ensemble"] > 0
+    # This also checks every binary, original preset order and control ID.
+    assert json.loads(prepare(path, folder).read_bytes()) == data, name
+    return True
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("instruments", nargs="+", type=Path)
+    args = parser.parse_args()
+    with TemporaryDirectory() as tmp:
+        count = sum(check(p, Path(tmp)) for p in args.instruments)
+        assert count, "No adjustable factory instruments supplied"
+        print(f"{count} calibrated banks passed")

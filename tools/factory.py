@@ -1,4 +1,4 @@
-"""Set the factory output level in a released instrument without altering its modules."""
+"""Apply the factory voicings and measured levels without altering compiled modules."""
 
 import argparse
 import json
@@ -6,8 +6,8 @@ from pathlib import Path
 
 from pack import pack, root
 
-# Absolute output settings, measured with tests/loudness.py on the seven player
-# scores. Applying the recipe again must not accumulate another gain adjustment.
+# Baseline output settings for the original banks and the two native-only
+# instruments. The five revised defaults below are measured independently.
 # Glass, Piano and Wire have no output control and are trimmed in their DSP.
 LEVELS = {
     "dev.luna5ama.piano": ("F308 Model", "trim", "dB", 2.9),
@@ -15,30 +15,180 @@ LEVELS = {
     "org.kotone.violin.arco.luce.v1": ("Luce-Violin", "gain", "%", 47.5),
     "music.lumereed.kotone.20261213.a71c5b": ("LumeReed", "level", "%", 32.0),
     "music.lumegrove.kotone.20261213.e6b802": ("LumeGrove", "level", "%", 26.7),
+    "dev.luna5ama.frisbee": ("Frisbee Natural", "9", "", 0.42129),
+    "dev.luna5ama.frontline": ("Frontline Direct", "gain", "", 0.17637),
 }
+LEGACY = {"dev.luna5ama.frisbee", "dev.luna5ama.frontline"}
+
+# Values are in panel units. Adjust the instrument's direct sound separately
+# from its room. Keep the original preset at a stable ID for A/B or recall.
+STUDIO = {
+    "F308 Model": {
+        "felt": 1.035,
+        "stretch": 0.86,
+        "decay": 0.865,
+        "unison": 0.855,
+        "board": 0.22,
+        "release": 1.075,
+        "action": 0.855,
+        "catch": 8.5,
+        "travel": 0.64,
+        "resonance": 0.138,
+        "trim": 3.72,
+    },
+    "D274": {
+        "felt": 1.0,
+        "stretch": 1.115,
+        "unison": 0.965,
+        "board": 0.405,
+        "catch": 43,
+        "resonance": 0.36,
+        "plate": 1.21,
+        "duplex": 1.19,
+        "bass": -1.15,
+        "rt": 1.32,
+        "focus": 4.2,
+        "knock": 1.235,
+        "core": 2.88,
+        "case": 1.425,
+        "lid": 0.59,
+        "memory": 0.94,
+        "trim": 2.31,
+    },
+    "Luce-Violin": {
+        "pressure": 80,
+        "point": 32,
+        "vibrato": 48,
+        "grain": 20,
+        "tail": 74,
+        "space": 41,
+        "join": 43,
+        "wood": 84,
+        "harmonics": 71,
+        "ensemble": 54,
+        "gain": 45.29,
+    },
+    "LumeReed": {
+        "glow": 82,
+        "touch": 60,
+        "ring": 49,
+        "drift": 58,
+        "wood": 78,
+        "lift": 50,
+        "room": 13,
+        "harmonics": 69,
+        "ensemble": 48,
+        "level": 29.04,
+    },
+    "LumeGrove": {
+        "choir": 65,
+        "root": 68,
+        "stroke": 59,
+        "bow": 68,
+        "ring": 66,
+        "lift": 55,
+        "room": 17,
+        "harmonics": 76,
+        "ensemble": 40,
+        "level": 32.526,
+    },
+}
+
+
+def add_ensemble(data):
+    # The corresponding DSPs read these after all original parameters.
+    for key, title, desc in [
+        (
+            "harmonics",
+            "泛音  Harmonics",
+            "增强每个音的中低阶泛音。小提琴在下一次起弓生效。",
+        ),
+        ("ensemble", "合唱  Ensemble", "短时差的多路微动。已有外接合唱时可回到零。"),
+    ]:
+        data["controls"].append(
+            {
+                "id": key,
+                "name": title,
+                "description": desc,
+                "type": "knob",
+                "min": 0,
+                "max": 100,
+                "default": 0,
+                "unit": "%",
+                "curve": "linear",
+                "automatable": True,
+            }
+        )
+        for preset in data["presets"]:
+            preset["values"][key] = 0
+
+
+def voice(data, name):
+    settings = STUDIO[name]
+    if not settings.keys() <= {c["id"] for c in data["controls"]}:
+        return  # Earlier instruments lack the new DSP controls.
+    bank = data["presets"]
+    default = next(p for p in bank if p["id"] == data["defaultPreset"])
+    if not any(p["id"] == "classic" for p in bank):
+        bank.append(
+            dict(default, id="classic", name="Classic", values=default["values"].copy())
+        )
+    default["values"].update(settings)
+    if "ensemble" in settings:
+        insert = default["values"] | {
+            "ensemble": 0,
+            "space" if name == "Luce-Violin" else "room": 0,
+        }
+        bank[:] = [p for p in bank if p["id"] != "insert"]
+        bank.append(
+            dict(default, id="insert", name="Insert • External FX", values=insert)
+        )
+    for c in data["controls"]:
+        c["default"] = default["values"][c["id"]]
 
 
 def calibrate(data):
     name, key, unit, target = LEVELS[data["instrumentId"]]
     control = next(c for c in data["controls"] if c["id"] == key)
     default = next(p for p in data["presets"] if p["id"] == data["defaultPreset"])
-    old = default["values"][key]
-    if control["unit"] != unit or (unit == "%" and old <= 0):
+    classic = next((p for p in data["presets"] if p["id"] == "classic"), default)
+    old = classic["values"][key]
+    if control.get("unit", "") != unit or (unit != "dB" and old <= 0):
         raise ValueError(f"Unexpected output control in {name}")
     for preset in data["presets"]:
         value = preset["values"][key]
         # Preserve relative levels between presets, including a muted preset.
         shifted = value + (target - old) if unit == "dB" else value * target / old
+        if not control["min"] <= shifted <= control["max"]:
+            raise ValueError(f"Output out of range in {name} preset {preset['id']}")
         preset["values"][key] = round(shifted, 5)
     control["default"] = target
+    if name in STUDIO:
+        voice(data, name)
     return name
 
 
 def prepare(source, folder):
     data = json.loads(source.read_bytes())
-    if data.get("formatVersion") != 2 or data.get("instrumentId") not in LEVELS:
+    key = data.get("instrumentId")
+    version = 1 if key in LEGACY else 2
+    if key not in LEVELS or data.get("formatVersion") != version:
         raise ValueError(f"Unknown factory instrument: {source}")
     name = calibrate(data)
+    dest = folder / (name + ".kotone")
+    if version == 1:
+        # The original native modules have no WASM representation. Keep
+        # them opaque and change only the existing output parameters.
+        folder.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_suffix(".kotone.tmp")
+        tmp.write_text(
+            json.dumps(
+                data, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+            ),
+            encoding="utf-8",
+        )
+        tmp.replace(dest)
+        return dest
     modules = {
         key: (
             bytes.fromhex(module["wasm"]),
@@ -46,7 +196,6 @@ def prepare(source, folder):
         )
         for key, module in data.pop("modules").items()
     }
-    dest = folder / (name + ".kotone")
     pack(data, modules, dest)
     return dest
 

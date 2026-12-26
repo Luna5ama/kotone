@@ -4,6 +4,7 @@
 // to return on the long bass strings. The drive never needs a recording or a
 // delay lookahead.
 #include <cmath>
+#include "../ensemble.h"
 
 namespace {
 constexpr float Tau = 6.28318530718f;
@@ -71,6 +72,8 @@ enum {
   Gain,
   Connection,
   Wood,
+  Harmonics,
+  Chorus,
   Controls
 };
 struct Violin {
@@ -78,6 +81,7 @@ struct Violin {
   Plate body[Plates];
   Ring open[4], after;
   Room room;
+  Ensemble ensemble;
   float knob[Controls], pedal, wheel, bend, rate, dl, dr, lastL, lastR, hpL,
       hpR;
   float fade, smoothing, noiseLP, noiseHP, noise2;
@@ -118,6 +122,7 @@ float bridge(float f) {
 }
 void init(Violin &v, float sr, const float *p) {
   v.rate = sr;
+  v.ensemble.init(sr, 325.f, .38f);
   v.fade = expf(-1.f / (.0018f * sr));
   v.smoothing = 1 - expf(-1.f / (.012f * sr));
   for (int i = 0; i < Controls; i++)
@@ -299,6 +304,13 @@ void strike(Violin &v, int key, float hz, float vel) {
     rad += s.colour * .72f * u + noise(s.rng) * (.48f + 1.68f * u);
     rad += upper * ((vel - .58f) * 7 + (pressure - .5f) * 7.5f +
                     (point - .5f) * 8 - 4 * bass);
+    // Fill the middle of the bowed spectrum below the bridge hill. This
+    // precedes energy normalization, so bow pressure still sets dynamics.
+    if (n >= 2 && n <= 6) {
+      float body = limit((3150.f - f) / 1640.f) * limit((f - 110.f) / 200.f);
+      float support = n == 2 ? 2.65f : (n == 3 ? 3.10f : 2.05f);
+      rad += v.knob[Harmonics] * body * support;
+    }
     // Finite contact width rounds the slipping corner. Loss and bow
     // position govern the strength of each Helmholtz partial.
     float z = Tau * .5f * n * beta;
@@ -845,6 +857,7 @@ extern "C" void kotone_v1(void *arena, float *left, float *right,
     while (v.end > 0 && !v.strings[v.end - 1].groups)
       --v.end;
     radiate(v, l, r, scratch);
+    v.ensemble.add(l, r, v.knob[Chorus]);
     space(v, l, r);
     float a = 1 - 67.f / sr;
     v.hpL = flush(l - v.lastL + a * v.hpL);

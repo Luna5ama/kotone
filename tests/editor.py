@@ -41,7 +41,7 @@ def restore_theme(value):
 
 
 class Panel:
-    def __init__(self, play, work, instrument=None):
+    def __init__(self, play, work, instrument=None, host=HOST):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
@@ -49,9 +49,10 @@ class Panel:
             "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={port}",
             "WEBVIEW2_USER_DATA_FOLDER": str(work / f"profile-{port}"),
         }
-        command = [HOST, "--hidden"] + ([instrument] if instrument else [])
+        command = [host, "--hidden"] + ([instrument] if instrument else [])
         self.process = subprocess.Popen(
             command,
+            creationflags=subprocess.CREATE_NO_WINDOW,
             cwd=work,
             env=env,
             stdin=subprocess.PIPE,

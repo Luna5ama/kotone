@@ -135,6 +135,16 @@ def pack(manifest, modules, dest):
     for c in controls:
         if not c["min"] < c["max"] or (c["curve"] == "log" and c["min"] <= 0):
             raise ValueError(f"Invalid range for {c['id']}")
+        if "steps" in c:
+            # One label for each whole number from min to max.
+            whole = all(v == int(v) for v in (c["min"], c["max"]))
+            if (
+                c["curve"] != "linear"
+                or not whole
+                or len(c["steps"]) != c["max"] - c["min"] + 1
+                or any(p["values"][c["id"]] % 1 for p in presets)
+            ):
+                raise ValueError(f"Invalid steps for {c['id']}")
         if any(not c["min"] <= p["values"][c["id"]] <= c["max"] for p in presets):
             raise ValueError(f"Invalid preset value for {c['id']}")
     data = dict(
@@ -166,8 +176,7 @@ def assemble(src, dest, wasm_only):
     pack(manifest, modules, dest)
 
 
-def examples(native):
-    build = root / "build"
+def glass(build, dest, native):
     m = json.loads((root / "docs/example.instrument.json").read_text(encoding="utf8"))
     modules = {
         name: cpp_module(
@@ -179,7 +188,12 @@ def examples(native):
         )
         for name in ("pair", "twin")
     }
-    pack(m, modules, out / "Glass.kotone")
+    pack(m, modules, dest)
+
+
+def wire(build, dest, native):
+    build.mkdir(parents=True, exist_ok=True)
+    m = json.loads((root / "docs/example.instrument.json").read_text(encoding="utf8"))
     m.update(
         name="木鸣  Timber",
         instrumentId="org.example.kotone.wire",
@@ -216,14 +230,26 @@ def examples(native):
         ],
     )
     m["controls"][1]["description"] = "向右转会减轻琴弦高频阻尼，让拨弦更清亮。"
-    pack(m, {"strings": rust_module(build, native)}, out / "Wire.kotone")
-    (root / "build/host").mkdir(exist_ok=True)
-    (root / "build/host/default.h").write_text(
+    pack(m, {"strings": rust_module(build, native)}, dest)
+
+
+def builtin(source, host):
+    host.mkdir(exist_ok=True, parents=True)
+    header = host / "default.h"
+    text = (
         'static const char initial[]=R"kt('
-        + (out / "Glass.kotone").read_text(encoding="utf8")
-        + ')kt";',
-        encoding="utf8",
+        + source.read_text(encoding="utf8")
+        + ')kt";'
     )
+    if not header.is_file() or header.read_text(encoding="utf8") != text:
+        header.write_text(text, encoding="utf8")
+
+
+def examples(native):
+    build = root / "build"
+    glass(build, out / "Glass.kotone", native)
+    wire(build, out / "Wire.kotone", native)
+    builtin(out / "Glass.kotone", build / "host")
 
 
 if __name__ == "__main__":

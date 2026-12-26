@@ -174,7 +174,7 @@ def grid_score(sr):
     return music.sort(events), (round(time * sr / 256) * 256 + 0.25) / sr
 
 
-def native_tests(host, vst, root, p):
+def native_tests(host, vst, root, p, initial_trim):
     state = root / "verified.state"
     prepare(state, p)
 
@@ -235,11 +235,18 @@ def native_tests(host, vst, root, p):
         np.array_equal(changed[:, :start], ref[:, :start]), "Premature parameter change"
     )
     require(edge < 0.001 and shift < -70, "Width automation did not settle smoothly")
-    require(-18.1 < change < -17.8, "Output automation did not reach -18 dB")
+    # The host sends slot 9 to its absolute minimum. The reference render
+    # already includes the current factory trim, which can be nonzero.
+    final_trim = initial_trim + change
+    require(
+        -18.1 < final_trim < -17.8,
+        f"Output automation reached {final_trim:.3f} dB, expected -18 dB",
+    )
     report["automation"] = {
         "first_sample_delta": edge,
         "side_change_db": shift,
         "trim_change_db": change,
+        "final_trim_db": final_trim,
     }
     report["boundary_db"] = [off, on]
     report["catch_db"] = [early, late]
@@ -264,7 +271,8 @@ def main(args):
     record("sympathetic", sympathetic(with_knobs))
     record("controls", controls(with_knobs, p, pack))
     if args.native:
-        record("native", native_tests(args.native, args.vst, args.out, p))
+        initial_trim = pack["presets"][0]["values"]["trim"]
+        record("native", native_tests(args.native, args.vst, args.out, p, initial_trim))
     if not args.quick:
         record("keyboard", keyboard(p))
     (args.out / "verification.json").write_text(json.dumps(results, indent=2))
