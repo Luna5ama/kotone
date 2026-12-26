@@ -20,6 +20,27 @@ LEVELS = {
 }
 LEGACY = {"dev.luna5ama.frisbee", "dev.luna5ama.frontline"}
 
+# Preserve the Recital calibration when importing the 27-control D274.
+D274_20261213 = {
+    "felt": 1.0,
+    "stretch": 1.115,
+    "unison": 0.965,
+    "board": 0.405,
+    "catch": 43,
+    "resonance": 0.36,
+    "plate": 1.21,
+    "duplex": 1.19,
+    "bass": -1.15,
+    "rt": 1.32,
+    "focus": 4.2,
+    "knock": 1.235,
+    "core": 2.88,
+    "case": 1.425,
+    "lid": 0.59,
+    "memory": 0.94,
+    "trim": 2.31,
+}
+
 # Values are in panel units. Adjust the instrument's direct sound separately
 # from its room. Keep the original preset at a stable ID for A/B or recall.
 STUDIO = {
@@ -38,22 +59,26 @@ STUDIO = {
     },
     "D274": {
         "felt": 1.0,
-        "stretch": 1.115,
-        "unison": 0.965,
-        "board": 0.405,
+        "stretch": 1.0,
+        "unison": 1.0,
+        "board": 0.315,
         "catch": 43,
         "resonance": 0.36,
-        "plate": 1.21,
-        "duplex": 1.19,
-        "bass": -1.15,
-        "rt": 1.32,
-        "focus": 4.2,
+        "plate": 1.04,
+        "duplex": 1.0,
+        "bass": -2.35,
+        "rt": 1.29,
+        "focus": 2.55,
         "knock": 1.235,
-        "core": 2.88,
-        "case": 1.425,
-        "lid": 0.59,
+        "core": 2.24,
+        "case": 1.24,
+        "lid": 0.43,
         "memory": 0.94,
-        "trim": 2.31,
+        "trim": 1.86,
+        "voicing": 1.0,
+        "seat": 0.0,
+        "field": 1.0,
+        "axial": 1.0,
     },
     "Luce-Violin": {
         "pressure": 80,
@@ -125,7 +150,10 @@ def add_ensemble(data):
 
 def voice(data, name):
     settings = STUDIO[name]
-    if not settings.keys() <= {c["id"] for c in data["controls"]}:
+    controls = {c["id"] for c in data["controls"]}
+    if name == "D274" and "voicing" not in controls:
+        settings = D274_20261213
+    if not settings.keys() <= controls:
         return  # Earlier instruments lack the new DSP controls.
     bank = data["presets"]
     default = next(p for p in bank if p["id"] == data["defaultPreset"])
