@@ -25,6 +25,24 @@ def phrase(notes, seconds, extra=()):
     return music.sort(events), seconds
 
 
+def check_space(plugin):
+    """Catch alternating stereo beats and a reflected second attack."""
+    keys = [76, 69, 72, 79, 64, 76]
+    seq = phrase([(0.06 + 2 * i, k, 100, 0.435) for i, k in enumerate(keys)], 12.5)
+    audio = f308.render(plugin, seq, 48000, 128)
+    notes = audio[:, : len(keys) * 96000].reshape(2, len(keys), 96000)[:, :, 2880:]
+    # Per-note spread of the L/R level difference over ten 25 ms windows.
+    onset = notes[:, :, 1440:13440].reshape(2, len(keys), 10, 1200)
+    left, right = f308.db(f308.rms(onset, axis=-1))
+    wobble = float(np.std(left - right, axis=-1).mean())
+    attack = f308.rms(notes[:, :, 1440:12480])
+    late = f308.rms(notes[:, :, 18240:27840])
+    echo = float(f308.db(late / attack))
+    assert wobble < 2.0, wobble
+    assert -15 < echo < -4, echo
+    return {"onset_lr_std_db": wobble, "late_to_attack_db": echo}
+
+
 def check(args, tmp):
     bank = json.loads(args.package.read_bytes())
     assert bank["defaultPreset"] == bank["presets"][0]["id"] == "call"
@@ -50,6 +68,7 @@ def check(args, tmp):
         ],
         9,
     )
+    output["space"] = check_space(make())
     restored = load_plugin(str(args.vst.resolve()))
     presets = {}
     for i, item in enumerate(bank["presets"]):
