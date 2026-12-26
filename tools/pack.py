@@ -181,7 +181,7 @@ def examples(native):
     }
     pack(m, modules, out / "Glass.kotone")
     m.update(
-        name="Wood & Wire",
+        name="木鸣  Timber",
         instrumentId="org.example.kotone.wire",
         defaultPreset="wood",
         controls=[

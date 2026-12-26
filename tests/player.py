@@ -49,7 +49,7 @@ def check_factory(page):
         ("F308 Model", "F308"),
         ("Piano", "Piano"),
         ("Glass", "Glass FM"),
-        ("Wire", "Wood & Wire"),
+        ("Wire", "Timber"),
         ("D274", "D-274"),
         ("Luce-Violin", "Luce II"),
         ("LumeReed", "Lume Reed"),
@@ -284,7 +284,7 @@ def exercise(page, url):
         document.dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true}));
     }""")
     page.wait_for_function(
-        "document.title.startsWith('mond_1') && document.querySelector('#instrumentName').textContent==='Wood & Wire'"
+        "document.title.startsWith('mond_1') && document.querySelector('#instrumentName').textContent==='Timber'"
     )
     page.click("#instrumentButton")
     page.locator("#instruments button").first.click()

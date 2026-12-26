@@ -24,10 +24,12 @@ python tools/fit_piano.py
 | 乐器 | 源码 | 内容 |
 | --- | --- | --- |
 | Glass | [synth/glass.cpp](instruments/synth/glass.cpp) | 三个 FM 预设，共用两种算子结构 |
-| Wood & Wire | [pluck/reed.rs](instruments/pluck/reed.rs) | Rust 拨弦模型，十二条波导耦合到共鸣板 |
+| 木鸣 Timber | [pluck/reed.rs](instruments/pluck/reed.rs) | Rust 拨弦模型，十二条波导耦合到共鸣板 |
 | Piano | [piano/piano.cpp](instruments/piano/piano.cpp) | 由解析参数生成的示范钢琴，可选用录音重新拟合 |
 | F308 Model | [piano/f308.cpp](instruments/piano/f308.cpp) | 独立的 96 声部物理模型，使用[本地校准数据单独构建](docs/f308.md) |
 | Luce II | [violin/arco.cpp](instruments/violin/arco.cpp) | 复音弓弦小提琴，支持连奏、揉弦和踏板 |
+| 跳珠 Ricochet | [pluck/frisbee](instruments/pluck/frisbee/) | Windows x64 拨弦主奏 |
+| 锋芒 Edge | [synth/frontline](instruments/synth/frontline/) | Windows x64 合成主奏 |
 
 完整播放器还可以加载 D-274 Resonance、Lume Reed（萤簧）和 Lume Grove（绒林）。[出厂响度](docs/build.md#出厂响度)介绍如何准备供 VST3 和网页共用的乐器包。
 

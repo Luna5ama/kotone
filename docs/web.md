@@ -4,7 +4,7 @@
 
 ## 从发布包构建 GitHub Pages 站点
 
-运行 `npm --prefix src/web ci` 后，在仓库根目录执行 `python tools/web_dist.py --release build/Kotone-v0.1.0-Win64.zip --out build/pages`，将版本号换成要发布的版本。输出目录须为空。构建只读取发布包中网页支持的八件乐器，保留 Wasm 和预设，跳过原生模块、Frisbee Natural 和 Frontline Direct。缺少任一网页乐器时构建失败。
+运行 `npm --prefix src/web ci` 后，在仓库根目录执行 `python tools/web_dist.py --release build/Kotone-v0.1.0-Win64.zip --out build/pages`，将版本号换成要发布的版本。输出目录须为空。构建只读取发布包中网页支持的八件乐器，保留 Wasm 和预设，跳过原生模块、跳珠 Ricochet 和 锋芒 Edge。缺少任一网页乐器时构建失败。
 
 将输出目录的内容发布到 `gh-pages` 分支根目录，保留空文件 `.nojekyll` 和仅含 `kotone.luna5ama.dev` 的 `CNAME`。GitHub Pages 从该分支发布。
 

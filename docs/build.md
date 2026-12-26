@@ -12,7 +12,7 @@ python tools/fit_piano.py
 python tests/pack.py
 ```
 
-打包器构建 [Glass](../instruments/synth/glass.cpp) 和 [Wood & Wire](../instruments/pluck/reed.rs)，同时生成插件内置的 Glass 头文件。第二个构建器生成 [Piano](../instruments/piano/piano.cpp)。[F308](f308.md) 需要独立的本地数据。已有校准头文件时可运行 `python tools/build_f308.py --reuse-header --out 目录`，目录内须有 F308Modes.h。三个构建器都接受 `--wasm-only`。默认在 Windows 生成 Wasm 和 x64 MSVC Bitcode，在其他系统生成 Wasm。
+打包器构建 [Glass](../instruments/synth/glass.cpp) 和 [木鸣 Timber](../instruments/pluck/reed.rs)，同时生成插件内置的 Glass 头文件。第二个构建器生成 [Piano](../instruments/piano/piano.cpp)。[F308](f308.md) 需要独立的本地数据。已有校准头文件时可运行 `python tools/build_f308.py --reuse-header --out 目录`，目录内须有 F308Modes.h。三个构建器都接受 `--wasm-only`。默认在 Windows 生成 Wasm 和 x64 MSVC Bitcode，在其他系统生成 Wasm。
 
 ## Windows x64 插件
 
@@ -78,7 +78,7 @@ extern "C" void kotone_v1(void* state, float* left, float* right,
 
 ## 出厂响度
 
-Glass、Piano 和 Wood & Wire 在合成算法的立体声输出端使用固定增益。F308 和 Luce II 的构建器直接设置输出旋钮和预设。F308 中间模型拟合录音时使用 `--reference-level` 保留参考电平，最终模型再应用出厂电平。
+Glass、Piano 和 木鸣 Timber 在合成算法的立体声输出端使用固定增益。F308 和 Luce II 的构建器直接设置输出旋钮和预设。F308 中间模型拟合录音时使用 `--reference-level` 保留参考电平，最终模型再应用出厂电平。
 
 已有成品时，按下面的方式导入。示例中的 `originals` 表示本地存放原始乐器的目录。可单独指定其中任一件。工具按包内的乐器标识识别型号，保留 Wasm 和各平台的 Bitcode，调整默认输出和各预设，保留预设间的增益差。重复执行同一配方不会叠加增益。
 

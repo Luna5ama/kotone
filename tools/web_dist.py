@@ -16,7 +16,7 @@ CORE = [
     ("F308 Model", "F308", "Concert grand", "三角钢琴"),
     ("Piano", "Piano", "Acoustic piano", "原声钢琴"),
     ("Glass", "Glass FM", "FM synthesis", "FM 合成"),
-    ("Wire", "Wood & Wire", "Plucked strings", "拨弦乐器"),
+    ("Wire", "Timber", "Plucked strings", "拨弦乐器"),
 ]
 EXTRAS = [
     ("D274", "D-274", "Resonance grand", "音乐会三角钢琴"),
