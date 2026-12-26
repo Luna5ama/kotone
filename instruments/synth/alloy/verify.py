@@ -5,6 +5,7 @@ import json
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 
 import numpy as np
 from mido import Message
@@ -93,9 +94,64 @@ def bands(x, sr=SR):
     }
 
 
+def automation(args, folder):
+    """Send parameter changes through the actual VST3 input queues."""
+    state = folder / "live.state"
+    bench.prepare(state, f308.make(args.package, vst=args.vst))
+    boundary = 24576
+
+    def take(changes):
+        perf = score([(0, 38, 98, 1.7)], 2.2, changes)
+        return bench.run(
+            args.host, args.vst, state, folder / "live.f32", perf, SR, 128, 1
+        )[1]
+
+    unchanged = take([])
+    result = {}
+    for index, name in enumerate(("piano", "harmonics", "wobble", "rate", "shape"), 13):
+        msg = SimpleNamespace(
+            type="automation", time=boundary / SR, slot=index, value=0
+        )
+        delta = take([msg]) - unchanged
+        assert not delta[:, :boundary].any(), name
+        step = float(abs(delta[:, boundary]).max())
+        audible = level(delta[:, boundary:]) - level(unchanged[:, boundary:])
+        assert step < 0.002 and audible > -50, (name, step, audible)
+        result[name] = dict(edge=step, change_db=round(audible, 2))
+    return result
+
+
 def verify(args, folder):
     bank = json.loads(args.package.read_bytes())
     assert bank["instrumentId"] == "music.alloy.drop-midbass.20261225"
+    assert [p["id"] for p in bank["presets"]] == [
+        "drop",
+        "burn",
+        "glass",
+        "punch",
+        "hold",
+        "insert",
+    ]
+    assert [c["id"] for c in bank["controls"]] == [
+        "body",
+        "stack",
+        "bite",
+        "drive",
+        "silk",
+        "air",
+        "grain",
+        "strike",
+        "hold",
+        "release",
+        "motion",
+        "width",
+        "level",
+        "piano",
+        "harmonics",
+        "wobble",
+        "rate",
+        "shape",
+    ]
     assert bank["presets"][0]["id"] == bank["defaultPreset"]
     assert bank["presets"][0]["values"] == {
         c["id"]: c["default"] for c in bank["controls"]
@@ -162,6 +218,11 @@ def verify(args, folder):
         "motion": 0,
         "width": 0,
         "level": 36,
+        "piano": 0,
+        "harmonics": 0,
+        "wobble": 0,
+        "rate": 3,
+        "shape": 95,
     }.items():
         x = mono if k == "width" else render(**{k: v})
         change = round(level(plain - x) - level(plain), 2)
@@ -171,6 +232,75 @@ def verify(args, folder):
             assert bands(x)["edge"] < bands(plain)["edge"] - 1
         elif k == "air":
             assert bands(x)["sheen"] < bands(plain)["sheen"] - 2
+
+    # Test harmonic reinforcement after the initial strike. A louder broadband
+    # treble band cannot pass the harmonic concentration check on its own.
+    roots = (33, 38, 41, 30)
+    long_notes = score([(i * 1.2, k, 98, 1.13) for i, k in enumerate(roots)], 5.25)
+    legacy = dict(piano=0, harmonics=0, wobble=0)
+
+    def pitched(x):
+        freq = np.fft.rfftfreq(32768, 1 / SR)
+        band = (freq >= 500) & (freq < 2000)
+        low = (freq >= 200) & (freq < 500)
+        shares, presence = [], []
+        for i, key in enumerate(roots):
+            start = round((1.2 * i + 0.2) * SR)
+            part = x[:, start : start + round(0.29 * SR)]
+            sp = np.fft.rfft(part * np.hanning(part.shape[1]), 32768)
+            power = (abs(sp) ** 2).sum(0)
+            root = 440 * 2 ** ((key - 69) / 12)
+            gap = abs(freq - np.rint(freq / root) * root)
+            near = gap <= np.maximum(7, freq * 0.0045)
+            shares.append(power[band & near].sum() / power[band].sum())
+            presence.append(10 * np.log10(power[band].sum() / power[low].sum()))
+        return dict(
+            share=round(float(np.mean(shares)), 4),
+            presence_db=round(float(np.mean(presence)), 2),
+        )
+
+    before = pitched(render(long_notes, **legacy))
+    after = pitched(render(long_notes))
+    print("pitched", before, after, flush=True)
+    report["pitched"] = [before, after]
+    assert after["share"] > before["share"] + 0.04
+    assert after["presence_db"] > before["presence_db"] + 0.5
+
+    # Damped strings remain audible between the short synth cutoff and silence.
+    det = score([(0, 38, 100, 0.23)], 1)
+
+    def damper(piano):
+        x = render(det, wobble=0, piano=piano)
+        return round(level(x[:, 13920:15840]) - level(x[:, 1920:7200]), 2)
+
+    report["damper_db"] = [damper(0), damper(90)]
+    assert report["damper_db"][1] > report["damper_db"][0] + 15
+    assert -52 < report["damper_db"][1] < -10
+
+    # The modulation is note-triggered. Its rate follows a ratio and it
+    # stays out of the audio path when the depth is zero.
+    sustained = score([(0, 37, 100, 3.6)], 4)
+
+    def movement(rate, depth, lo=17, hi=42):
+        x = render(sustained, wobble=depth, rate=rate)
+        x = x[:, 9600:163200].reshape(2, -1, 480)
+        sp = np.fft.rfft(x * np.hanning(480))[:, :, lo:hi]
+        db = 10 * np.log10((abs(sp) ** 2).sum(axis=(0, 2)) + 1e-20)
+        t = np.arange(db.size)
+        db -= np.polyval(np.polyfit(t, db, 1), t)
+        window = np.hanning(len(db))
+        peaks = abs(np.fft.rfft(db * window, 4096)) * 2 / window.sum()
+        k = 80 + int(peaks[80:620].argmax())
+        return round(k * 100 / 4096, 2), round(float(peaks[k]), 2)
+
+    slow, fast, off = movement(3, 90), movement(5, 90), movement(5, 0)
+    report["pulse_hz_db"] = [slow, fast, off]
+    print("pulse", slow, fast, off, flush=True)
+    assert abs(fast[0] - 2 * slow[0]) < 0.15
+    assert min(slow[1], fast[1]) > off[1] + 3
+    assert np.array_equal(
+        render(det, wobble=0, rate=0, shape=0), render(det, wobble=0, rate=7, shape=100)
+    )
 
     # The same sustained key has stable harmonics around 247 and 330 Hz.
     # Positive Body must lift the latter without bringing up the former.
@@ -231,11 +361,13 @@ def verify(args, folder):
     zone = (hz > 302) & (hz < 360)
     report["bend_hz"] = float(hz[zone][np.argmax(spectrum[zone])])
     assert abs(report["bend_hz"] - 330) < 0.65
-    maximum = {k["id"]: 100 for k in bank["controls"]}
+    maximum = {k["id"]: k["max"] for k in bank["controls"]}
     stress_keys = score([(n * 0.017, n, 127, 0.36) for n in range(128)], 5)
     hot = render(stress_keys, **maximum)
     report["stress_peak"] = float(np.max(abs(hot)))
     assert report["stress_peak"] < 0.931 and abs(hot[:, -2400:]).max() < 1.0e-5
+
+    report["automation"] = automation(args, folder)
 
     # Use the same VST process API with and without the native module.
     bank["modules"]["alloy"]["bitcode"] = {}
