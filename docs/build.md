@@ -25,7 +25,7 @@ python tools/release.py --list
 | --- | --- |
 | `instruments/piano/.local/` | [F308 校准](f308.md)最后生成的 `F308Modes.h` |
 | `instruments/piano/d274/.local/` | D-274 Resonance 的 `D274Modes.h`、`BridgeRise.h`、`CaseModes.h`、`StrikeLevel.h`、`VoiceBalance.h` |
-| `instruments/pluck/frisbee/.local/` | 对应 1.1 版的 `Voice.h` 和 `Profile.h` |
+| `instruments/pluck/ricochet/.local/` | 对应 1.1 版的 `Voice.h` 和 `Profile.h` |
 
 ### 新检出复用已发行的模型
 
@@ -183,7 +183,7 @@ python instruments/pluck/lumereed/build.py --out build/dist
 python instruments/synth/lumegrove/build.py --out build/dist
 npm --prefix src/web run build
 # 可选的 Windows VST3 专用乐器，单独存放，保留旧格式。
-python tools/factory.py "originals/Frisbee Natural.kotone" "originals/Frontline Direct.kotone" --out build/vst-only
+python tools/factory.py "originals/Ricochet.kotone" "originals/Edge.kotone" --out build/vst-only
 ```
 
 VST3 直接打开 `build/dist/` 下的乐器，网页使用同一份包裁去 Bitcode 的副本。已经保存的工程快照、试听链接中的自定义旋钮和播放器主音量继续生效。D-274 等乐器的资料来源和改动说明见[乐器署名](../instruments/CREDITS.txt)。

@@ -37,8 +37,8 @@ python tools/fit_piano.py
 | Ebon | [synth/ebon](instruments/synth/ebon/) | 沉键，钢琴质感的饱满 midbass |
 | Scatter | [synth/scatter](instruments/synth/scatter/) | 碎步，左右交替的超级锯齿爬音 |
 | D-274 | [piano/d274](instruments/piano/d274/) | Resonance 三角钢琴，需要本地模型参数 |
-| 跳珠 Ricochet | [pluck/frisbee](instruments/pluck/frisbee/) | Windows x64 拨弦主奏 |
-| 锋芒 Edge | [synth/frontline](instruments/synth/frontline/) | Windows x64 合成主奏 |
+| 跳珠 Ricochet | [pluck/ricochet](instruments/pluck/ricochet/) | Windows x64 拨弦主奏 |
+| 锋芒 Edge | [synth/edge](instruments/synth/edge/) | Windows x64 合成主奏 |
 
 完整播放器还可以加载 D-274 Resonance、Lume Reed（萤簧）和 Lume Grove（绒林）。[出厂响度](docs/build.md#出厂响度)介绍如何准备供 VST3 和网页共用的乐器包。
 

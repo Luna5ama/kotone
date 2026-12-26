@@ -15,8 +15,8 @@ LEVELS = {
     "org.kotone.violin.arco.luce.v1": ("Luce-Violin", "gain", "%", 47.5),
     "music.lumereed.kotone.20261213.a71c5b": ("LumeReed", "level", "%", 32.0),
     "music.lumegrove.kotone.20261213.e6b802": ("LumeGrove", "level", "%", 26.7),
-    "dev.luna5ama.frisbee": ("Frisbee Natural", "9", "", 0.42129),
-    "dev.luna5ama.frontline": ("Frontline Direct", "gain", "", 0.17637),
+    "dev.luna5ama.frisbee": ("Ricochet", "9", "", 0.42129),
+    "dev.luna5ama.frontline": ("Edge", "gain", "", 0.17637),
 }
 LEGACY = {"dev.luna5ama.frisbee", "dev.luna5ama.frontline"}
 
