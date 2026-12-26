@@ -10,6 +10,7 @@ const result = await build({
   absWorkingDir: here,
   entryPoints: ["main.jsx"],
   bundle: true,
+  loader: { ".css": "text" },
   minify: true,
   write: false,
   jsx: "automatic",

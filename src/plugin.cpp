@@ -122,6 +122,7 @@ struct Instrument {
     for (size_t i = 0; i < old.controls.size(); ++i)
       next->values[next->controls[i].slot] =
           old.values[old.controls[i].slot].load();
+    next->rack.settings.publish(old.rack.settings.save(), next->controls);
     install(std::move(next));
   }
   void change(Bank pack, int index, bool follow = false) {
@@ -305,7 +306,13 @@ const clap_plugin_note_ports_t notePorts = {
       return true;
     }};
 const clap_plugin_tail_t tail = {
-    [](Plugin p) { return unsigned(obj(p)->rate * 10); }};
+    [](Plugin p) {
+      Instrument::Read read(*obj(p));
+      rack::Settings::Read cfg(read.data->rack.settings);
+      if (cfg.ptr->enabled[rack::Delay])
+        return 0x7fffffffu;
+      return unsigned(obj(p)->rate * (cfg.ptr->enabled[rack::Reverb] ? 30 : 10));
+    }};
 const clap_plugin_params_t params = {
     [](Plugin) -> uint32_t { return Num; },
     [](Plugin p, uint32_t j, clap_param_info_t *info) {
@@ -407,6 +414,7 @@ const clap_plugin_state_t state = {
           require(v >= 0 && v <= 1);
           rt->values[i] = v;
         }
+        rt->rack.settings.publish(snap.value("rack", Json::object()), rt->controls);
         s->install(std::move(rt));
         s->source.clear();
         s->origin = "project";
@@ -465,6 +473,11 @@ const clap_plugin_factory_t factory = {
                      if (!(sr >= 1 && sr <= 1536000))
                        return false;
                      auto i = obj(p);
+                     try {
+                       i->current->rack.prepare(float(sr));
+                     } catch (...) {
+                       return false;
+                     }
                      i->rate = float(sr);
                      i->current->reset();
                      return true;

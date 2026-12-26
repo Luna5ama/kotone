@@ -133,6 +133,63 @@ def run(panel, work, shots):
     assert panel.tell("resume") == "resumed"
     expect(initial_box).to_have_value(initial)
 
+    # Edit the actual rack via WebView2. Reopening forces a host round trip.
+    def tab(name):
+        page.locator(f'[data-tab="{name}"]').click()
+
+    def param(key):
+        return page.locator(f'[data-param="{key}"]')
+
+    tab("Sequencer")
+    param("mode").locator("select").select_option("1")
+    param("voice").locator("select").select_option("2")
+    length = param("length").locator("input")
+    length.fill("7")
+    length.press("Enter")
+    expect(page.locator("[data-step]:visible")).to_have_count(7)
+    page.locator("[data-step='1'] button").click()
+    page.locator(".kr-lanes button").nth(3).click()
+    page.locator("[data-step='2'] input").press("End")
+    shot(panel, "steps")
+    tab("Effects")
+    page.locator("[data-fx=drive] button").first.click()
+    page.locator("[data-fx=delay] button").last.click()
+    expect(page.locator("[data-fx]").last).to_have_attribute("data-fx", "delay")
+    grip = page.locator("[data-fx=drive] .kr-grip")
+    grip.drag_to(page.locator("[data-fx=chorus]"))
+    expect(page.locator("[data-fx]").first).to_have_attribute("data-fx", "chorus")
+    shot(panel, "distortion")
+    page.locator("[data-fx=eq] button").first.click()
+    node = page.locator("[data-node='3']")
+    bounds = node.bounding_box()
+    x, y = bounds["x"] + bounds["width"]/2, bounds["y"] + bounds["height"]/2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 25, y - 20, steps=8)
+    page.mouse.up()
+    assert float(param("eq3Gain").locator("input").input_value()) > 1
+    shot(panel, "eq")
+    param("eq3Gain").locator("button").click()
+    row = page.locator("[data-route='0']")
+    row.locator("select").first.select_option("A")
+    row.get_by_role("button", name="±").click()
+    row.locator('[aria-label=offset]').press("ArrowLeft")
+    shot(panel, "modulation")
+    tab("Instrument")
+    page.locator("[data-control]").first.click(button="right", position={"x":20,"y":14})
+    page.get_by_role("menuitem").last.click()
+    expect(page.locator("[data-route]")).to_have_count(2)
+    assert panel.tell("park") == "parked"
+    assert panel.tell("resume") == "resumed"
+    tab("Sequencer")
+    expect(length).to_have_value("7")
+    expect(page.locator("[data-step='1'] button")).to_have_attribute("aria-pressed", "false")
+    tab("Effects")
+    expect(page.locator("[data-fx]").last).to_have_attribute("data-fx", "delay")
+    tab("Modulation")
+    expect(page.locator("[data-route='1'] select").first).to_have_value("A")
+    tab("Instrument")
+
     # Drop an instrument.
     panel.drag(work / "Wire.kotone", drop=False)
     expect(page.locator("[data-drop]")).to_be_visible()
@@ -290,6 +347,15 @@ def run(panel, work, shots):
         "document.querySelector('main').scrollWidth <= document.querySelector('main').clientWidth"
     )
     shot(panel, "small")
+    for name in ("Sequencer", "Effects", "Modulation"):
+        tab(name)
+        assert page.locator("main").evaluate("el => el.scrollWidth <= el.clientWidth")
+        shot(panel, name + "-small")
+    page.locator(".kr-clear").dblclick()
+    expect(page.locator("[data-route]")).to_have_count(0)
+    tab("Sequencer")
+    expect(param("mode").locator("select")).to_have_value("0")
+    expect(length).to_have_value("16")
 
 
 if __name__ == "__main__":

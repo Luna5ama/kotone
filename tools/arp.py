@@ -83,3 +83,23 @@ def value(key, label):
     if isinstance(row[3], list) and isinstance(label, str):
         return row[4] + row[3].index(label)
     return label
+
+
+if __name__ == "__main__":
+    # Reuse the same ranges, order and step names in the desktop rack.
+    import json
+    import sys
+    from pathlib import Path
+
+    rows = controls(
+        rate="1/16", feel="直拍", gate=80, mode="关", octaves=1, swing=0, spread=0
+    )
+    with Path(sys.argv[1]).open("w", encoding="utf8") as out:
+        for c in rows:
+            labels = ", ".join(
+                json.dumps(x, ensure_ascii=False) for x in c.get("steps", [])
+            )
+            out.write(
+                '{"%s",%s,%s,%s,false,{%s}},\n'
+                % (c["id"], c["min"], c["max"], c["default"], labels)
+            )

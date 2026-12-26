@@ -1,0 +1,334 @@
+#pragma once
+#include "RackConfig.h"
+
+namespace rack {
+constexpr float pi = 3.14159265f;
+inline float db(float x) { return std::exp2(x / 6.0206f); }
+inline float pole(float hz, float sr) {
+  return 1 - std::exp(-2 * pi * hz / sr);
+}
+struct Filter {
+  float z = 0;
+  float low(float x, float k) { return z += k * (x - z); }
+  float high(float x, float k) { return x - low(x, k); }
+};
+
+// Fractional, causal read taps. Reset invalidates history in constant time.
+struct Line {
+  std::vector<float> samples;
+  int head = 0, valid = 0;
+  void prepare(float size) {
+    samples.resize(size_t(std::ceil(size)) + 3);
+    reset();
+  }
+  void reset() { head = valid = 0; }
+  void push(float x) {
+    samples[head] = x;
+    if (++head == int(samples.size()))
+      head = 0;
+    if (valid < int(samples.size()))
+      ++valid;
+  }
+  float tap(float delay) const {
+    int size = int(samples.size());
+    delay = std::clamp(delay, 1.f, float(size - 2));
+    int i = int(delay);
+    if (i > valid)
+      return 0;
+    int at = head - i;
+    if (at < 0)
+      at += size;
+    return std::lerp(samples[at],
+                     i == valid ? 0.f : samples[at ? at - 1 : size - 1],
+                     delay - i);
+  }
+};
+struct ChorusUnit {
+  Line line[2];
+  float phase = 0;
+  void reset() {
+    phase = 0;
+    for (auto &x : line)
+      x.reset();
+  }
+  void run(float *out[], int n, float sr, const float *v) {
+    int taps = int(std::round(v[ChVoices]));
+    float delta = v[ChSpeed] / sr;
+    float offset[2][6];
+    for (int c : {0, 1})
+      for (int j = 0; j < taps; j++)
+        offset[c][j] = float(j) / taps + c * v[ChWidth] / 360;
+    for (int i = 0; i < n; i++) {
+      for (int c : {0, 1}) {
+        float wet = 0;
+        for (int j = 0; j < taps; j++) {
+          float wobble = 1 + std::sin(2 * pi * (phase + offset[c][j]));
+          wet += line[c].tap(sr * .001f * (v[ChDelay] + v[ChDepth] * wobble));
+        }
+        wet /= taps;
+        float &x = out[c][i];
+        line[c].push(x + wet * v[ChFeedback] * .01f);
+        x = std::lerp(x, wet, v[ChMix] * .01f);
+      }
+      phase += delta;
+      if (phase >= 1)
+        phase -= 1;
+    }
+  }
+};
+struct EchoUnit {
+  Line line[2];
+  Filter hp[2], lp[2];
+  float delay = 0, phase = 0;
+  void reset() {
+    delay = phase = 0;
+    for (int i : {0, 1}) {
+      line[i].reset();
+      hp[i] = lp[i] = {};
+    }
+  }
+  void run(float *out[], int n, float sr, const float *v, float bpm) {
+    int div = int(v[Division]);
+    float target =
+        sr * std::min(4.f, div ? beats[div] * 60 / bpm : v[Time] * .001f);
+    if (!delay)
+      delay = target;
+    float a = pole(v[EchoLow], sr), b = pole(v[EchoHigh], sr),
+          slew = pole(12, sr);
+    float cross = v[Ping] * .01f;
+    for (int i = 0; i < n; i++) {
+      delay += slew * (target - delay);
+      float lag = delay + v[Wow] * .001f * sr * std::sin(2 * pi * phase);
+      phase += .37f / sr;
+      if (phase >= 1)
+        --phase;
+      float tap[2];
+      for (int c : {0, 1})
+        tap[c] = lp[c].low(hp[c].high(line[c].tap(lag), a), b);
+      float mid = .5f * (out[0][i] + out[1][i]);
+      for (int c : {0, 1}) {
+        float &x = out[c][i];
+        float feed = std::lerp(tap[c], tap[1 - c], cross);
+        line[c].push(std::lerp(x, c ? 0.f : mid, cross) +
+                     v[Feedback] * .01f * feed);
+        x = std::lerp(x, tap[c], v[EchoMix] * .01f);
+      }
+    }
+  }
+};
+
+// Four mutually coupled delay lines. A normalized Hadamard mix preserves
+// energy, with a separate decay factor for each path length.
+struct Space {
+  Line pre[2], path[4], scatter[4];
+  Filter hp[2], damp[4];
+  float size = 0;
+  void reset() {
+    size = 0;
+    for (int i = 0; i < 4; i++) {
+      if (i < 2) {
+        pre[i].reset();
+        hp[i] = {};
+      }
+      path[i].reset();
+      scatter[i].reset();
+      damp[i] = {};
+    }
+  }
+  void run(float *out[], int n, float sr, const float *v) {
+    constexpr float times[] = {.0297f, .0371f, .0411f, .0437f};
+    float k = pole(v[Damp], sr), bass = pole(v[VerbLow], sr),
+          dif = v[Diffuse] * .007f;
+    float decay[4], predelay = v[Pre] * sr * .001f;
+    float goal = sr * v[Room] * .01f;
+    if (!size)
+      size = goal;
+    float glide = pole(4, sr);
+    for (int j = 0; j < 4; j++)
+      decay[j] = std::pow(.001f, goal * times[j] / (sr * v[Tail]));
+    for (int i = 0; i < n; i++) {
+      size += glide * (goal - size);
+      float in[2], y[4];
+      for (int c : {0, 1}) {
+        float dry = hp[c].high(out[c][i], bass);
+        in[c] = predelay >= 1 ? pre[c].tap(predelay) : dry;
+        pre[c].push(dry);
+      }
+      for (int j = 0; j < 4; j++) {
+        float delayed = scatter[j].tap(sr * (.0031f + j * .00134f));
+        float u = in[j % 2] + dif * delayed;
+        scatter[j].push(u);
+        in[j % 2] = delayed - dif * u;
+        y[j] = damp[j].low(path[j].tap(size * times[j]), k);
+      }
+      float a = y[0] + y[1], b = y[0] - y[1], c = y[2] + y[3], d = y[2] - y[3];
+      float feedback[] = {a + c, b + d, a - c, b - d};
+      for (int j = 0; j < 4; j++)
+        path[j].push(.5f * (in[j % 2] + feedback[j] * decay[j]));
+      float mid = .5f * (a + c), side = .5f * (b + d) * v[VerbWidth] * .01f;
+      for (int ch : {0, 1})
+        out[ch][i] =
+            std::lerp(out[ch][i], mid + (ch ? -side : side), v[VerbMix] * .01f);
+    }
+  }
+};
+struct Shaper {
+  Filter hp[2], lp[2], dc[2], tone[2];
+  float last[2]{}, previous[2]{};
+  static float transfer(float x, int mode) {
+    switch (mode) {
+    case 1:
+      return std::clamp(x, -1.f, 1.f);
+    case 2:
+      return std::tanh(x * (x > 0 ? 1.45f : .65f));
+    case 3:
+      return 1 - std::abs(std::remainder(x - 1, 4.f));
+    case 4:
+      return std::round(12 * std::clamp(x, -1.f, 1.f)) / 12;
+    case 5:
+      return x / std::sqrt(1 + x * x);
+    default:
+      return std::tanh(x);
+    }
+  }
+  void run(float *out[], int n, float sr, const float *v) {
+    float lo = pole(v[LowCut], sr), hi = pole(v[HighCut], sr),
+          cut = pole(v[Tone], sr), block = pole(12, sr);
+    int mode = int(v[Shape]);
+    float gain = db(v[Drive]), trim = db(v[Trim]), bias = v[Bias],
+          zero = transfer(bias, mode);
+    for (int c : {0, 1})
+      for (int i = 0; i < n; i++) {
+        float &x = out[c][i];
+        float pre = lp[c].low(hp[c].high(x, lo), hi) * gain;
+        // Evaluate the curve at 2x and decimate with a triangular kernel.
+        float half = transfer((pre + last[c]) * .5f + bias, mode) - zero;
+        float now = transfer(pre + bias, mode) - zero;
+        float wet = .25f * (previous[c] + 2 * half + now);
+        previous[c] = now;
+        last[c] = pre;
+        wet = tone[c].low(dc[c].high(wet, block), cut);
+        x = std::lerp(x, wet * trim, v[DirtMix] * .01f);
+      }
+  }
+};
+
+// Topology-preserving state variable filters tolerate moving frequency/Q.
+struct BandFilter {
+  float s1[2]{}, s2[2]{};
+  void run(float *out[], int n, float sr, const float *v) {
+    int type = int(v[0]);
+    if (type == 5) {
+      *this = {};
+      return;
+    }
+    float g = std::tan(pi * std::min(.48f, v[1] / sr)), k = 1 / v[3],
+          A = db(.5f * v[2]);
+    float m0 = 1, m1 = 0, m2 = 0;
+    switch (type) {
+    case 0:
+      k /= A;
+      m1 = k * (A * A - 1);
+      break;
+    case 1:
+      g /= std::sqrt(A);
+      m1 = k * (A - 1);
+      m2 = A * A - 1;
+      break;
+    case 2:
+      g *= std::sqrt(A);
+      m0 = A * A;
+      m1 = k * (1 - A) * A;
+      m2 = 1 - A * A;
+      break;
+    case 3:
+      m1 = -k;
+      m2 = -1;
+      break;
+    case 4:
+      m0 = 0;
+      m2 = 1;
+      break;
+    }
+    float a = 1 / (1 + g * (g + k)), b = g * a, d = g * b;
+    for (int c : {0, 1})
+      for (int i = 0; i < n; i++) {
+        float &x = out[c][i], u = x - s2[c], bp = a * s1[c] + b * u,
+              lp = s2[c] + b * s1[c] + d * u;
+        s1[c] = 2 * bp - s1[c];
+        s2[c] = 2 * lp - s2[c];
+        x = m0 * x + m1 * bp + m2 * lp;
+      }
+  }
+};
+struct EffectsRack {
+  ChorusUnit chorus;
+  EchoUnit echo;
+  Space space;
+  Shaper shaper;
+  BandFilter bands[6];
+  bool active[Effects]{};
+  void prepare(float rate) {
+    for (int j = 0; j < 4; j++) {
+      if (j < 2) {
+        chorus.line[j].prepare(rate * .075f);
+        echo.line[j].prepare(rate * 4.02f);
+        space.pre[j].prepare(rate * .26f);
+      }
+      space.path[j].prepare(rate * .05f);
+      space.scatter[j].prepare(rate * .01f);
+    }
+  }
+  void clear(int fx) {
+    active[fx] = false;
+    switch (fx) {
+    case Chorus:
+      chorus.reset();
+      break;
+    case Delay:
+      echo.reset();
+      break;
+    case Reverb:
+      space.reset();
+      break;
+    case Dirt:
+      shaper = {};
+      break;
+    case EQ:
+      for (auto &b : bands)
+        b = {};
+      break;
+    }
+  }
+  void run(float *l, float *r, int n, float sr, const Config &cfg,
+           const float *v, float bpm) {
+    float *out[] = {l, r};
+    for (int fx : cfg.order) {
+      if (!cfg.enabled[fx]) {
+        if (active[fx])
+          clear(fx);
+        continue;
+      }
+      active[fx] = true;
+      switch (fx) {
+      case Chorus:
+        chorus.run(out, n, sr, v);
+        break;
+      case Delay:
+        echo.run(out, n, sr, v, bpm);
+        break;
+      case Reverb:
+        space.run(out, n, sr, v);
+        break;
+      case Dirt:
+        shaper.run(out, n, sr, v);
+        break;
+      case EQ:
+        for (int i = 0; i < 6; i++)
+          bands[i].run(out, n, sr, v + Band + 4 * i);
+        break;
+      }
+    }
+  }
+};
+} // namespace rack

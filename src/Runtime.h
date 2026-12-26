@@ -156,7 +156,9 @@ struct Control {
   }
 };
 using Slots = std::array<std::string, Num>;
+#include "Rack.h"
 struct Runtime {
+  rack::Rack rack;
   Json pack;
   std::shared_ptr<const std::string> archive;
   Bank bank() const { return {pack, archive}; }
@@ -172,6 +174,7 @@ struct Runtime {
   };
   std::unique_ptr<Arena> state;
   void reset() {
+    rack.reset();
     if (wasm)
       wasm->reset();
     else
@@ -283,6 +286,8 @@ struct Runtime {
           follow && prev && c.slot < Num && prev->bindings[c.slot] == c.identity
               ? prev->values[c.slot].load()
               : c.normalize(x);
+      if (item.value("semantic", "") == "common.arp.mode.v1")
+        rack.play.embedded = int(controls.size());
       controls.push_back(std::move(c));
     }
     auto &payload = pack.at("modules").at(moduleKey);
@@ -312,24 +317,29 @@ struct Runtime {
     }
     if (code)
       state = std::make_unique<Arena>();
+    rack.prepare(prev ? prev->rack.sampleRate : 48000);
+    rack.settings.publish(
+        selected.contains("rack") && !follow ? selected.at("rack")
+        : prev ? prev->rack.settings.save() : Json::object(), controls);
   }
   void play(float *l, float *r, unsigned frames, float rate, int key = -1,
             float vel = 0) {
-    float knobs[Num]{};
-    int i = 0;
-    for (auto &c : controls)
-      knobs[i++] = float(c.real(values[c.slot].load()));
-    float hz = key < 0 ? 0 : 440 * std::exp2((key - 69) / 12.f);
-    if (wasm)
-      wasm->play(l, r, frames, rate, knobs, key, hz, vel);
-    else
-      code->render(state->bytes, l, r, frames, rate, knobs, key, hz, vel);
+    rack.run(l, r, frames, rate, key, vel, controls, values,
+             [&](float *left, float *right, unsigned n, int event, float amount) {
+               float hz = event < 0 ? 0 : 440 * std::exp2((event - 69) / 12.f);
+               auto knobs = rack.play.knobs;
+               if (wasm)
+                 wasm->play(left, right, n, rate, knobs, event, hz, amount);
+               else
+                 code->render(state->bytes, left, right, n, rate, knobs, event, hz, amount);
+             });
   }
   std::string snapshot() {
     Json v = Json::array();
     for (auto &x : values)
       v.push_back(x.load());
     Json meta = {{"preset", preset}, {"slots", bindings}, {"values", v}};
+    meta["rack"] = rack.settings.save();
     return bank().encode(&meta);
   }
   Bank single() {
@@ -338,6 +348,7 @@ struct Runtime {
     for (auto &c : controls)
       p["values"][c.id] =
           std::clamp(c.real(values[c.slot].load()), c.low, c.high);
+    p["rack"] = rack.settings.save();
     data["presets"] = Json::array({p});
     data["defaultPreset"] = p["id"];
     data["modules"] = Json{{moduleKey, pack["modules"][moduleKey]}};

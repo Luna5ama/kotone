@@ -347,6 +347,7 @@ struct Panel : std::enable_shared_from_this<Panel> {
     auto &chosen = rt.pack["presets"][rt.preset]["values"];
     for (auto &c : rt.controls) {
       controls.push_back({{"id", c.id},
+                          {"identity", c.identity},
                           {"name", c.name},
                           {"description", c.description},
                           {"unit", c.unit},
@@ -361,6 +362,8 @@ struct Panel : std::enable_shared_from_this<Panel> {
       sent[c.slot] = rt.values[c.slot];
       values[std::to_string(c.slot)] = sent[c.slot];
     }
+    lastLive = nullptr;
+    lastStep = -1;
     shown = s->rev;
     send({{"type", "state"},
           {"session", session},
@@ -374,12 +377,29 @@ struct Panel : std::enable_shared_from_this<Panel> {
           {"error", s->error},
           {"preset", rt.preset},
           {"presets", presets},
+          {"rack", rt.rack.settings.save()},
+          {"schema", rack::describe()},
+          {"rate", s->rate},
           {"controls", controls},
           {"slots", slots},
           {"values", values}});
   }
+  int lastStep = -1;
+  Json lastLive;
   void sendValues() {
     auto &rt = *s->current;
+    int step = rt.rack.cursor.load(std::memory_order_relaxed);
+    rack::Settings::Read settings(rt.rack.settings);
+    Json live;
+    for (auto &route : settings.ptr->routes) {
+      int i = route.to;
+      auto id = i < rack::Count ? rack::defs[i].id : "@" + rt.controls[i - rack::Count].identity;
+      live[id] = rt.rack.live[i].load(std::memory_order_relaxed);
+    }
+    if (step != lastStep || live != lastLive) {
+      lastLive = live;
+      send({{"type", "cursor"}, {"rev", s->rev}, {"step", lastStep = step}, {"live", live}});
+    }
     Json values; // Allocate an object only when something actually changed.
     for (auto &c : rt.controls) {
       double v = rt.values[c.slot];
@@ -459,6 +479,12 @@ struct Panel : std::enable_shared_from_this<Panel> {
     } else if (m.at("rev") != s->rev) {
       // Aimed at a sound that has been replaced meanwhile.
       sendState();
+    } else if (type == "rack") {
+      auto &rt = *s->current;
+      rt.rack.settings.publish(m.at("rack"), rt.controls);
+      auto ext = (const clap_host_state_t *)s->host->get_extension(s->host, CLAP_EXT_STATE);
+      if (ext && ext->mark_dirty)
+        ext->mark_dirty(s->host);
     } else if (type == "set") {
       int slot = m.at("slot");
       require(slot >= 0 && slot < Num * 2);

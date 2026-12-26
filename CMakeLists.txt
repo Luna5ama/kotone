@@ -62,6 +62,10 @@ target_link_libraries(voice INTERFACE "${WEBVIEW2_ROOT}/build/native/x64/WebView
 
 # Bundle the panel page and embed it as a resource.
 find_program(NODE node REQUIRED)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/arp_defs.inc"
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/arp.py" "${CMAKE_BINARY_DIR}/arp_defs.inc"
+  DEPENDS tools/arp.py VERBATIM)
 set(EDITOR "${CMAKE_SOURCE_DIR}/src/editor")
 add_custom_command(OUTPUT "${EDITOR}/node_modules/.package-lock.json"
   COMMAND cmd /c npm ci --no-audit --no-fund
@@ -70,8 +74,8 @@ add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/editor.html"
   COMMAND "${NODE}" bundle.mjs "${CMAKE_BINARY_DIR}/editor.html"
   WORKING_DIRECTORY "${EDITOR}" VERBATIM
   DEPENDS "${EDITOR}/node_modules/.package-lock.json" "${EDITOR}/bundle.mjs"
-          "${EDITOR}/main.jsx" "${EDITOR}/text.js")
-add_custom_target(editor DEPENDS "${CMAKE_BINARY_DIR}/editor.html")
+          "${EDITOR}/main.jsx" "${EDITOR}/Rack.jsx" "${EDITOR}/rack.css" "${EDITOR}/text.js")
+add_custom_target(editor DEPENDS "${CMAKE_BINARY_DIR}/arp_defs.inc" "${CMAKE_BINARY_DIR}/editor.html")
 file(CONFIGURE OUTPUT editor.rc CONTENT "EDITOR RCDATA \"editor.html\"\n")
 foreach(target Kotone_vst3 Kotone_clap check)
   if(TARGET ${target})

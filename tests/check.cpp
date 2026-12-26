@@ -247,7 +247,31 @@ int main(int argc, char **argv) try {
   auto set = [&](int slot, double v) {
     tell({{"type", "set"}, {"slot", slot}, {"value", v}});
   };
+  // Host-side rack edits must be exportable before another audio block.
+  Json patch = {{"params", {{"mode", 1}, {"length", 7}, {"eq3Gain", 5}}},
+                {"enabled", {{"eq", true}}},
+                {"steps", Json::array({Json{{"A", .63}}})},
+                {"routes", Json::array({Json{{"from", "A"},
+                                             {"to", "@" + s->current->controls[1].identity},
+                                             {"direction", 2}, {"depth", .4}, {"offset", -.1}}})}};
+  tell({{"type", "rack"}, {"rack", patch}});
+  auto exported = std::make_unique<Runtime>();
+  exported->prepare(Bank::parse(s->current->single().encode()), 0, {});
+  assert(exported->rack.settings.save() == patch);
+  float left[500], right[500];
+  exported->play(left, right, 500, 48000, 60, .8f);
+  assert(exported->rack.cursor == 0 && exported->rack.play.knobs[1] > 0);
+  auto malformed = patch;
+  malformed["params"]["length"] = 0;
+  try {
+    tell({{"type", "rack"}, {"rack", malformed}});
+    assert(false);
+  } catch (const std::exception &) {
+    assert(s->current->rack.settings.save() == patch);
+  }
   tell({{"type", "preset"}, {"index", 1}});
+  assert(s->current->rack.settings.save() == patch);
+  tell({{"type", "rack"}, {"rack", Json::object()}});
   assert(s->current->preset == 1);
   set(0, .5);
   assert(s->current->values[0] == .5);

@@ -62,6 +62,7 @@ import {
   CheckmarkRegular,
   MoreHorizontalRegular,
 } from "@fluentui/react-icons";
+import { Studio } from "./Rack.jsx";
 import { t } from "./text.js";
 
 const Slots = 128;
@@ -297,7 +298,7 @@ function ValueBox({ control, value, label, onChange }) {
   );
 }
 
-const ControlCard = memo(function ControlCard({ control: c, value, set, rebind }) {
+const ControlCard = memo(function ControlCard({ control: c, value, set, rebind, link, modulated }) {
   const s = useStyles();
   const id = useId("control");
   const reset = () => set(c.slot, c.default);
@@ -356,6 +357,7 @@ const ControlCard = memo(function ControlCard({ control: c, value, set, rebind }
               ))}
             </div>
           )}
+          {modulated && <span className="kr-meter" data-meter={"@" + c.identity} />}
           <Caption1 className={s.subtle}>{c.description}</Caption1>
         </Card>
       </MenuTrigger>
@@ -367,6 +369,7 @@ const ControlCard = memo(function ControlCard({ control: c, value, set, rebind }
           <MenuItem icon={<ArrowSwapRegular />} onClick={() => rebind(c)}>
             {t("Change parameter slot…")}
           </MenuItem>
+          <MenuItem onClick={() => link("@" + c.identity)}>{t("Add modulation")}</MenuItem>
         </MenuList>
       </MenuPopover>
     </Menu>
@@ -644,13 +647,16 @@ function App({ state, values, error, setError, busy, setBusy, set, exported }) {
         </Toolbar>
       </div>
       {error && <ErrorBar error={error} onDismiss={() => setError(null)} />}
-      <main className={s.scroll}>
-        <div className={s.grid}>
-          {controls.map((c) => (
-            <ControlCard key={c.id} control={c} value={values[c.slot]} set={set} rebind={setRebinding} />
-          ))}
-        </div>
-      </main>
+      <Studio key={rev} state={state} send={send} scroll={s.scroll}>
+        {(link, routes) => (
+          <div className={s.grid}>
+            {controls.map((c) => (
+              <ControlCard key={c.id} control={c} value={values[c.slot]} set={set} rebind={setRebinding}
+                link={link} modulated={routes.some((r) => r.to === "@" + c.identity)} />
+            ))}
+          </div>
+        )}
+      </Studio>
       {library && (
         <Library onClose={() => setLibrary(false)} onSelect={(item) => {
           setLibrary(false);

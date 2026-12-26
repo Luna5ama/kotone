@@ -1,0 +1,399 @@
+.kr {
+  --accent: var(--colorBrandForeground1);
+  --mod: light-dark(#008471, #63e8c4);
+  --face: var(--colorNeutralBackground1);
+  --rail: var(--colorNeutralStroke2);
+  --quiet: var(--colorNeutralForeground3);
+  --tint: color-mix(in srgb, var(--accent) 10%, var(--face));
+  color: var(--colorNeutralForeground1);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  container-type: inline-size;
+}
+.kr * {
+  box-sizing: border-box;
+}
+.kr button,
+.kr select,
+.kr input {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  min-width: 0;
+  padding: 5px 8px;
+  accent-color: var(--accent);
+}
+.kr button,
+.kr select {
+  cursor: pointer;
+}
+.kr select {
+  border: 1px solid var(--rail);
+  background: var(--face);
+  max-width: 100%;
+}
+.kr button:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+.kr button:enabled:hover {
+  background: var(--rail);
+}
+.kr button[data-active="true"],
+.kr button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--tint);
+  font-weight: 600;
+}
+.kr-tabs {
+  display: flex;
+  gap: 4px;
+  margin: 0 18px 10px;
+  border-bottom: 1px solid var(--rail);
+  padding-bottom: 6px;
+}
+.kr-tabs button {
+  flex: 1;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.kr-tabs button[data-active="true"] {
+  box-shadow: inset 0 -2px var(--accent);
+}
+.kr-section,
+.kr-chain {
+  background: var(--face);
+  border: 1px solid var(--rail);
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 10px;
+  min-width: 0;
+}
+.kr-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.kr-row strong {
+  font-size: 15px;
+}
+.kr-row small,
+.kr-chain small {
+  color: var(--quiet);
+  margin-left: 6px;
+  letter-spacing: 0.6px;
+}
+.kr-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(80px, 100%), 1fr));
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.kr-param {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+}
+.kr-param select {
+  margin-top: 14px;
+  padding: 5px 3px;
+}
+.kr-param .kr-link {
+  font-size: 11px;
+  white-space: nowrap;
+  padding: 3px 1px;
+  font-weight: 600;
+}
+.kr-link span {
+  color: var(--mod);
+}
+.kr-dial {
+  height: 50px;
+  cursor: ns-resize;
+  max-width: 100%;
+  touch-action: none;
+}
+.kr-dial path,
+.kr-voice path {
+  fill: none;
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+.kr-read {
+  color: var(--quiet);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.kr-read input {
+  text-align: center;
+  padding: 2px;
+  width: 46px;
+  color: var(--accent);
+  font-weight: 600;
+}
+.kr input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.kr input[type="number"]:hover {
+  background: var(--tint);
+}
+.kr-lanes {
+  margin: 10px 0 7px;
+  flex-wrap: wrap;
+}
+.kr-steps {
+  display: grid;
+  grid-template-columns: repeat(var(--columns), 1fr);
+  gap: 4px;
+}
+.kr-steps > div {
+  background: var(--colorNeutralBackground2);
+  border-radius: 5px;
+  text-align: center;
+  color: var(--quiet);
+  overflow: hidden;
+}
+.kr-steps button {
+  width: 100%;
+  border-radius: 0;
+  padding: 4px 0;
+}
+.kr-steps > div:nth-child(4n + 1) {
+  border-left: 2px solid var(--rail);
+}
+.kr-steps > div[data-off="true"] .kr-bar {
+  opacity: 0.18;
+}
+.kr-steps > div[data-playing="true"] {
+  outline: 2px solid var(--mod);
+}
+.kr-steps > div[data-playing="true"] .kr-bar div {
+  background: var(--mod);
+}
+.kr-steps span {
+  display: block;
+  font-size: 11px;
+  margin: 4px 0;
+}
+.kr-bar {
+  height: 69px;
+  position: relative;
+  margin: 6px 0 0;
+}
+.kr-bar div {
+  position: absolute;
+  left: 20%;
+  width: 60%;
+  background: var(--accent);
+  border-radius: 3px;
+}
+.kr-bar input {
+  position: absolute;
+  inset: 0;
+  writing-mode: vertical-lr;
+  direction: rtl;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  cursor: ns-resize;
+}
+.kr-bar:focus-within {
+  outline: 1px solid var(--mod);
+}
+.kr-voice,
+.kr-mod {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.kr-voice > svg {
+  width: 16%;
+  stroke: var(--accent);
+}
+.kr-fx {
+  display: grid;
+  grid-template-columns: 188px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+.kr-chain {
+  padding: 7px;
+}
+.kr-chain .kr-row {
+  padding: 5px 2px;
+  border-radius: 6px;
+  gap: 1px;
+  margin-bottom: 4px;
+}
+.kr-chain .kr-row[data-active="true"] {
+  background: var(--tint);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.kr-chain .kr-name {
+  font-weight: 600;
+  flex: 1;
+  text-align: left;
+  padding: 6px 1px;
+}
+.kr-chain .kr-power {
+  font-size: 17px;
+  line-height: 1;
+  color: var(--quiet);
+}
+.kr-chain .kr-power[aria-pressed="true"] {
+  color: var(--mod);
+}
+.kr-chain .kr-row div button {
+  padding: 3px 4px;
+}
+.kr-fx .kr-controls {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  row-gap: 14px;
+}
+.kr-plot {
+  display: block;
+  width: 100%;
+  height: 116px;
+  background: var(--colorNeutralBackground2);
+  border-radius: 8px;
+  margin: 10px 0;
+  overflow: hidden;
+}
+.kr-plot path {
+  stroke: var(--rail);
+  fill: none;
+}
+.kr-plot polyline {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.kr-eq {
+  height: auto;
+  touch-action: none;
+}
+.kr-eq text {
+  fill: var(--quiet);
+  font-size: 11px;
+}
+.kr-eq circle {
+  fill: var(--face);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.kr-eq [data-node] {
+  cursor: move;
+}
+.kr-eq [data-active="true"] circle {
+  fill: var(--accent);
+}
+.kr-eq [data-active="true"] text {
+  fill: var(--face);
+}
+.kr-mod .kr-plot {
+  width: 40%;
+  margin-bottom: 0;
+}
+.kr-route .kr-row {
+  gap: 6px;
+  margin: 3px 0;
+}
+.kr-route select,
+.kr-route label {
+  flex: 1;
+  min-width: 0;
+}
+.kr-route label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.kr-route input {
+  width: 0;
+  flex: 1;
+  padding: 0;
+}
+.kr-route output {
+  width: 40px;
+  color: var(--accent);
+  text-align: right;
+}
+@container (max-width:590px) {
+  .kr-fx {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .kr-chain {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(166px, 1fr));
+  }
+  .kr-voice > svg,
+  .kr-chain small {
+    display: none;
+  }
+  .kr-mod {
+    display: block;
+  }
+  .kr-mod .kr-plot {
+    width: 100%;
+    height: 72px;
+  }
+  .kr-steps {
+    grid-template-columns: repeat(min(8, var(--columns)), 1fr);
+  }
+  .kr-route .kr-row {
+    flex-wrap: wrap;
+  }
+  .kr-route label {
+    min-width: 160px;
+  }
+}
+
+.kr-grip {
+  padding: 8px 2px 8px 5px;
+  touch-action: none;
+  cursor: grab;
+  color: var(--quiet);
+  font-size: 16px;
+}
+.kr-grip:active {
+  cursor: grabbing;
+}
+.kr-chain [data-over="true"] {
+  outline: 2px solid var(--mod);
+}
+.kr-tabs button.kr-clear {
+  flex: 0 0 auto;
+  color: var(--quiet);
+}
+.kr-param[data-sync="true"] .kr-dial {
+  opacity: 0.4;
+}
+.kr-meter:not([hidden]) {
+  display: block;
+  height: 3px;
+  border-radius: 3px;
+  position: relative;
+  background: var(--colorNeutralStroke2);
+}
+.kr-meter:after {
+  content: "";
+  position: absolute;
+  left: calc(var(--position) * (100% - 6px));
+  width: 6px;
+  top: -1px;
+  height: 5px;
+  background: light-dark(#008471, #63e8c4);
+  border-radius: 3px;
+}
+.kr-param .kr-meter {
+  width: 82%;
+}
