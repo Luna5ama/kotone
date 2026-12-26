@@ -139,13 +139,20 @@ struct Control {
   std::string id, name, description, unit, identity;
   double low, high;
   bool log;
+  // Names of the positions of a stepped control, one per whole number.
+  std::vector<std::string> steps{};
   int slot = -1;
   double normalize(double v) const {
     return log ? std::log(v / low) / std::log(high / low)
                : (v - low) / (high - low);
   }
   double real(double v) const {
-    return log ? low * std::pow(high / low, v) : low + (high - low) * v;
+    v = log ? low * std::pow(high / low, v) : low + (high - low) * v;
+    return steps.empty() ? v : std::round(v);
+  }
+  std::string label(double v) const {
+    size_t i = size_t(std::max(0., real(v) - low));
+    return steps.empty() ? "" : steps[std::min(i, steps.size() - 1)];
   }
 };
 using Slots = std::array<std::string, Num>;
@@ -236,6 +243,11 @@ struct Runtime {
                 item.at("max"),
                 item.at("curve") == "log"};
       require(c.high > c.low && (!c.log || c.low > 0));
+      if (item.contains("steps")) {
+        c.steps = item.at("steps").get<std::vector<std::string>>();
+        require(!c.log && c.low == std::round(c.low) &&
+                c.high - c.low + 1 == double(c.steps.size()));
+      }
       c.identity = Json::array({item.value("semantic", instrument + "/" + c.id),
                                 c.low, c.high, c.unit, c.log})
                        .dump();

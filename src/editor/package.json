@@ -1,0 +1,17 @@
+{
+  "name": "kotone-editor",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node bundle.mjs"
+  },
+  "dependencies": {
+    "@fluentui/react-components": "9.75.3",
+    "@fluentui/react-icons": "2.0.348",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

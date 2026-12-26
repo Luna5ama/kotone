@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.25)
-project(Kotone VERSION 0.1.0 LANGUAGES C CXX)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/Version.h)
+file(STRINGS src/Version.h version_line REGEX "^#define KOTONE_VERSION ")
+string(REGEX MATCH "[0-9]+[.][0-9]+[.][0-9]+" version "${version_line}")
+project(Kotone VERSION ${version} LANGUAGES C CXX RC)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_CXX_STANDARD 20)
 set(CLAP_SDK_ROOT "${SDKS}/clap" CACHE PATH "")
@@ -12,8 +15,10 @@ add_subdirectory("${SDKS}/wrapper" wrapper)
 add_library(voice INTERFACE)
 target_include_directories(voice INTERFACE "${SDKS}/clap/include")
 make_clapfirst_plugins(TARGET_NAME Kotone IMPL_TARGET voice OUTPUT_NAME "Kotone"
-   ENTRY_SOURCE "src/plugin.cpp" BUNDLE_IDENTIFIER "dev.luna5ama.kotone" BUNDLE_VERSION "0.1.0"
+   ENTRY_SOURCE "src/plugin.cpp" BUNDLE_IDENTIFIER "dev.luna5ama.kotone" BUNDLE_VERSION "${PROJECT_VERSION}"
    COPY_AFTER_BUILD FALSE WINDOWS_FOLDER_VST3 FALSE PLUGIN_FORMATS CLAP VST3)
+configure_file(src/version.rc.in version.rc @ONLY)
+target_sources(Kotone_vst3 PRIVATE "${CMAKE_BINARY_DIR}/version.rc")
 
 
 set(JSON_HEADER "${CMAKE_BINARY_DIR}/json.hpp")
@@ -41,3 +46,36 @@ target_include_directories(voice SYSTEM INTERFACE "${WASMTIME_ROOT}/include")
 target_compile_definitions(voice INTERFACE WASM_API_EXTERN= WASI_API_EXTERN=)
 target_link_libraries(voice INTERFACE "${WASMTIME_ROOT}/lib/wasmtime.lib"
     ws2_32 advapi32 userenv ntdll shell32 ole32 bcrypt)
+
+# WebView2 shows the panel. The newest API used needs Runtime 131, which Edge
+# updates by itself on Windows 10 and 11.
+set(WEBVIEW2_VERSION 1.0.2903.40)
+set(WEBVIEW2_ROOT "${CMAKE_BINARY_DIR}/webview2-${WEBVIEW2_VERSION}")
+if(NOT EXISTS "${WEBVIEW2_ROOT}/build/native/x64/WebView2LoaderStatic.lib")
+  file(DOWNLOAD "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/${WEBVIEW2_VERSION}/microsoft.web.webview2.${WEBVIEW2_VERSION}.nupkg"
+       "${CMAKE_BINARY_DIR}/webview2.zip" TLS_VERIFY ON
+       EXPECTED_HASH SHA256=ef128016dd1e51c59178c827ed5b8aa3322c57afa8675d930f8109505542ad74)
+  file(ARCHIVE_EXTRACT INPUT "${CMAKE_BINARY_DIR}/webview2.zip" DESTINATION "${WEBVIEW2_ROOT}")
+endif()
+target_include_directories(voice SYSTEM INTERFACE "${WEBVIEW2_ROOT}/build/native/include")
+target_link_libraries(voice INTERFACE "${WEBVIEW2_ROOT}/build/native/x64/WebView2LoaderStatic.lib")
+
+# Bundle the panel page and embed it as a resource.
+find_program(NODE node REQUIRED)
+set(EDITOR "${CMAKE_SOURCE_DIR}/src/editor")
+add_custom_command(OUTPUT "${EDITOR}/node_modules/.package-lock.json"
+  COMMAND cmd /c npm ci --no-audit --no-fund
+  WORKING_DIRECTORY "${EDITOR}" DEPENDS "${EDITOR}/package-lock.json" VERBATIM)
+add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/editor.html"
+  COMMAND "${NODE}" bundle.mjs "${CMAKE_BINARY_DIR}/editor.html"
+  WORKING_DIRECTORY "${EDITOR}" VERBATIM
+  DEPENDS "${EDITOR}/node_modules/.package-lock.json" "${EDITOR}/bundle.mjs"
+          "${EDITOR}/main.jsx" "${EDITOR}/text.js")
+add_custom_target(editor DEPENDS "${CMAKE_BINARY_DIR}/editor.html")
+file(CONFIGURE OUTPUT editor.rc CONTENT "EDITOR RCDATA \"editor.html\"\n")
+foreach(target Kotone_vst3 Kotone_clap check)
+  if(TARGET ${target})
+    add_dependencies(${target} editor)
+    target_sources(${target} PRIVATE "${CMAKE_BINARY_DIR}/editor.rc")
+  endif()
+endforeach()

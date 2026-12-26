@@ -1,0 +1,304 @@
+"""Drive the real plug-in panel through WebView2, on a hidden desktop.
+
+Uses build/host/Release/check.exe and the instruments in build/dist. The user's
+desktop, mouse and WebView2 profile are not touched. Pass --shots DIR to keep
+screenshots.
+"""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import time
+import winreg
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from playwright.sync_api import expect, sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+HOST = ROOT / "build/host/Release/check.exe"
+KEY = r"Software\Kotone"
+
+
+def saved_theme():
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, KEY) as key:
+            return winreg.QueryValueEx(key, "Theme")[0]
+    except FileNotFoundError:
+        return None
+
+
+def restore_theme(value):
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, KEY) as key:
+        if value is not None:
+            winreg.SetValueEx(key, "Theme", 0, winreg.REG_DWORD, value)
+        elif saved_theme() is not None:
+            winreg.DeleteValue(key, "Theme")
+
+
+class Panel:
+    def __init__(self, play, work, instrument=None):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        env = os.environ | {
+            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={port}",
+            "WEBVIEW2_USER_DATA_FOLDER": str(work / f"profile-{port}"),
+        }
+        command = [HOST, "--hidden"] + ([instrument] if instrument else [])
+        self.process = subprocess.Popen(
+            command,
+            cwd=work,
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            encoding="utf8",
+        )
+        for _ in range(100):
+            try:
+                self.browser = play.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+                if self.browser.contexts[0].pages:
+                    break
+            except Exception:
+                if self.process.poll() is not None:
+                    raise RuntimeError("The panel host exited")
+            time.sleep(0.1)
+        self.page = self.browser.contexts[0].pages[0]
+        self.errors = []
+        self.page.on("pageerror", lambda e: self.errors.append(str(e)))
+        expect(self.page.locator("h1")).to_be_visible(timeout=20000)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, *_):
+        # Closes the native window. A crash on teardown shows in the exit code.
+        self.process.stdin.close()
+        code = self.process.wait(20)
+        if kind is None:
+            assert code == 0, code
+            assert not self.errors, self.errors
+
+    def tell(self, line):
+        """Run a command in the host and return its answer."""
+        self.process.stdin.write(f"{line}\n")
+        self.process.stdin.flush()
+        return self.process.stdout.readline().strip()
+
+    def drag(self, *files, drop=True):
+        """Drag files over the page. Skips the Windows side, see tell()."""
+        cdp = self.page.context.new_cdp_session(self.page)
+        data = {"items": [], "files": [str(f) for f in files], "dragOperationsMask": 1}
+        for kind in ("dragEnter", "dragOver") + (("drop",) if drop else ()):
+            cdp.send(
+                "Input.dispatchDragEvent",
+                {"type": kind, "x": 200, "y": 200, "data": data},
+            )
+        cdp.detach()
+
+
+def run(panel, work, shots):
+    def shot(panel, name):
+        if shots:
+            shots.mkdir(parents=True, exist_ok=True)
+            panel.page.wait_for_timeout(350)
+            panel.page.screenshot(path=shots / f"{name}.png")
+
+    page = panel.page
+    title = page.locator("h1")
+    source = page.locator("[data-source]")
+    expect(title).to_have_text("Glass FM")
+    expect(source).to_have_attribute("data-source", "builtin")
+    shot(panel, "builtin")
+
+    # Close the editor with an unfinished edit. A new host window must not
+    # inherit it, accept old messages, or lose the WebView's OLE drop target.
+    initial_box = page.locator("[data-control]").first.get_by_role("textbox")
+    initial = initial_box.input_value()
+    initial_box.fill("13")
+    assert panel.tell("park") == "parked"
+    assert panel.tell("resume") == "resumed"
+    expect(initial_box).to_have_value(initial)
+    page.evaluate("chrome.webview.postMessage({type:'set',session:1,rev:1,slot:0,value:0})")
+    assert panel.tell("park") == "parked"
+    assert panel.tell("resume") == "resumed"
+    expect(initial_box).to_have_value(initial)
+
+    # Drop an instrument.
+    panel.drag(work / "Wire.kotone", drop=False)
+    expect(page.locator("[data-drop]")).to_be_visible()
+    shot(panel, "drop")
+    panel.drag(work / "Wire.kotone")
+    expect(title).to_have_text("木鸣 Timber")
+    expect(page.locator("[data-drop]")).to_have_count(0)
+    expect(source).to_have_attribute("data-source", "file")
+    expect(source).to_contain_text("Wire.kotone")
+
+    # The same through OLE, inside a host window that accepts files as well.
+    copy = work / "玻璃 Glass.kotone"
+    shutil.copyfile(work / "Glass.kotone", copy)
+    assert panel.tell(copy) == "drop effect 1"
+    expect(title).to_have_text("Glass FM")
+    expect(source).to_contain_text(copy.name)
+    panel.drag(work / "Wire.kotone")
+    expect(title).to_have_text("木鸣 Timber")
+
+    # The DAW gets the keyboard back after a click, but not while typing.
+    assert panel.tell("enter") == "focus panel"
+    page.locator("[data-control]").first.get_by_role("textbox").click()
+    page.wait_for_timeout(600)
+    assert panel.tell("focus") == "focus panel"
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(600)
+    assert panel.tell("focus") == "focus host"
+    assert panel.tell("enter") == "focus panel"
+    page.locator("h1").click()
+    page.wait_for_timeout(600)
+    assert panel.tell("focus") == "focus host"
+
+    # Unsupported and damaged files keep the current sound.
+    (work / "note.txt").write_text("x")
+    (work / "Broken 坏.kotone").write_text("{}")
+    panel.drag(work / "note.txt")
+    alert = page.locator(".fui-MessageBar")
+    expect(alert).to_contain_text("note.txt")
+    panel.drag(work / "Broken 坏.kotone")
+    expect(alert).to_contain_text("Broken 坏.kotone")
+    expect(title).to_have_text("木鸣 Timber")
+    shot(panel, "error")
+    alert.get_by_role("button").click()
+    expect(alert).to_have_count(0)
+
+    # The first instrument among several files wins.
+    panel.drag(work / "note.txt", work / "Glass.kotone", work / "Wire.kotone")
+    expect(title).to_have_text("Glass FM")
+
+    # Presets, exact values, reset.
+    card = page.locator("[data-control]").first
+    slider = card.get_by_role("slider")
+    box = card.get_by_role("textbox")
+    preset = page.get_by_role("combobox")
+    first = preset.inner_text()
+    initial = box.input_value()
+    page.get_by_role("toolbar").get_by_role("button").nth(1).click()
+    expect(preset).not_to_have_text(first)
+    preset.click()
+    page.get_by_role("option").first.click()
+    expect(preset).to_have_text(first)
+    box.click()
+    box.fill("50")
+    box.press("Enter")
+    expect(slider).to_have_value("500")
+    expect(box).to_have_value("50")
+    box.click()
+    box.fill("12")
+    box.press("Escape")
+    expect(box).to_have_value("50")
+    bounds = slider.bounding_box()
+    page.mouse.move(bounds["x"] + bounds["width"] / 2, bounds["y"] + bounds["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(bounds["x"] + bounds["width"] * 0.8, bounds["y"] + 5, steps=8)
+    page.mouse.up()
+    assert 75 < float(box.input_value()) < 85, box.input_value()
+    card.click(button="right", position={"x": 20, "y": 14})
+    shot(panel, "context")
+    page.get_by_role("menuitem").first.click()
+    expect(box).to_have_value(initial)
+
+    # A control with labelled steps moves from label to label.
+    data = json.loads((work / "Glass.kotone").read_text(encoding="utf8"))
+    names = ["1/4", "1/8", "1/16", "1/32"]
+    data["controls"][0] |= {"type": "steps", "steps": names, "min": 0, "max": 3, "default": 2}
+    for item in data["presets"]:
+        item["values"][data["controls"][0]["id"]] = 2
+    (work / "Geared.kotone").write_text(json.dumps(data), encoding="utf8")
+    panel.drag(work / "Geared.kotone")
+    expect(source).to_contain_text("Geared.kotone")
+    value = card.locator("[data-value]")
+    expect(value).to_have_text("1/16")
+    card.get_by_role("button", name="1/4", exact=True).click()
+    expect(value).to_have_text("1/4")
+    slider.press("ArrowRight")
+    expect(value).to_have_text("1/8")
+    bounds = slider.bounding_box()
+    page.mouse.click(bounds["x"] + bounds["width"] * 0.95, bounds["y"] + bounds["height"] / 2)
+    expect(value).to_have_text("1/32")
+    slider.dblclick()
+    expect(value).to_have_text("1/16")
+    scatter = ROOT / "build/scatter/Scatter.kotone"
+    if shots and scatter.exists():
+        panel.drag(scatter)
+        expect(source).to_contain_text("Scatter")
+        shot(panel, "Scatter")
+    panel.drag(work / "Glass.kotone")
+    expect(source).to_contain_text("Glass.kotone")
+
+    # Move the control to an occupied slot. Both controls swap.
+    names = page.locator("[data-control]").filter(has=page.get_by_role("button"))
+    badge = [names.nth(i).get_by_role("button") for i in range(2)]
+    before = [b.inner_text() for b in badge]
+    badge[0].click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_role("combobox").click()
+    page.get_by_role("option", name=re.compile(before[1])).click()
+    expect(dialog.locator(".fui-MessageBar")).to_be_visible()
+    shot(panel, "slot")
+    dialog.get_by_role("button").last.click()
+    expect(dialog).to_have_count(0)
+    expect(badge[0]).to_have_text(before[1])
+    expect(badge[1]).to_have_text(before[0])
+
+    # The followed file changes on disk, then becomes another instrument.
+    data = json.loads((work / "Glass.kotone").read_text(encoding="utf8"))
+    data["name"] = "Glass edited"
+    assert panel.tell("park") == "parked"
+    (work / "Glass.kotone").write_text(json.dumps(data), encoding="utf8")
+    page.wait_for_timeout(450)
+    expect(title).to_have_text("Glass FM")
+    assert panel.tell("resume") == "resumed"
+    expect(title).to_have_text("Glass edited")
+    shutil.copyfile(work / "Wire.kotone", work / "Glass.kotone")
+    expect(alert).to_contain_text("Glass.kotone")
+    expect(title).to_have_text("Glass edited")
+
+    # Theme choice.
+    for name, index in [("dark", 2), ("light", 1), ("dark", 2), ("light", 1)]:
+        page.locator("header").get_by_role("button").last.click()
+        page.get_by_role("menuitemradio").nth(index).click()
+        expect(page.get_by_role("menuitemradio")).to_have_count(0)
+        color = "rgb(31, 31, 31)" if name == "dark" else "rgb(250, 250, 250)"
+        expect(page.locator("header").locator("..")).to_have_css("background-color", color)
+        assert saved_theme() == index
+        for file in ("D274", "LumeReed"):
+            path = ROOT / f"build/dist/{file}.kotone"
+            if shots and path.exists():
+                panel.drag(path)
+                expect(source).to_contain_text(file)
+                shot(panel, f"{file}-{name}")
+    # No sideways scrolling at the smallest size.
+    page.set_viewport_size({"width": 440, "height": 360})
+    assert page.evaluate(
+        "document.querySelector('main').scrollWidth <= document.querySelector('main').clientWidth"
+    )
+    shot(panel, "small")
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--shots", type=Path)
+    args = cli.parse_args()
+    theme = saved_theme()
+    try:
+        with TemporaryDirectory(ignore_cleanup_errors=True) as tmp, sync_playwright() as p:
+            folder = Path(tmp)
+            for name in ("Glass", "Wire"):
+                shutil.copy(ROOT / f"build/dist/{name}.kotone", folder)
+            with Panel(p, folder) as panel:
+                run(panel, folder, args.shots)
+    finally:
+        restore_theme(theme)
+    print("Panel drop, presets, values, slots, reload, theme and layout passed")

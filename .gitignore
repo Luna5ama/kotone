@@ -19,3 +19,4 @@
 __pycache__/
 *.pyc
 /src/web/node_modules/
+/src/editor/node_modules/

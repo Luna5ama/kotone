@@ -1,6 +1,7 @@
 // CLAP instrument bridge. Exposes editable global controls through the host
 // parameter editor.
 #include <atomic>
+#include <bit>
 #include <clap/clap.h>
 #include <cstdio>
 #include <cstdlib>
@@ -9,21 +10,29 @@
 
 #include <windows.h>
 
+#include <WebView2.h>
 #include <commctrl.h>
 #include <commdlg.h>
+#include <deque>
 #include <shellapi.h>
-#pragma comment(lib, "shell32.lib")
-
-#include <windowsx.h>
+#include <shlobj.h>
+#include <shlwapi.h>
+#include <wrl.h>
+#pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "comctl32.lib")
-#pragma comment(lib, "user32.lib")
-#pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "comdlg32.lib")
+#pragma comment(lib, "gdi32.lib")
+#pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "shlwapi.lib")
+#pragma comment(lib, "user32.lib")
+#pragma comment(lib, "version.lib")
 
 #include "Runtime.h"
+#include "Version.h"
 namespace {
 
 using Plugin = const clap_plugin_t *;
+struct Panel;
 constexpr const char *Features[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT,
                                     CLAP_PLUGIN_FEATURE_SYNTHESIZER,
                                     CLAP_PLUGIN_FEATURE_STEREO, nullptr};
@@ -34,7 +43,7 @@ const clap_plugin_descriptor_t Descriptor = {CLAP_VERSION,
                                              "",
                                              "",
                                              "",
-                                             "0.1.0",
+                                             KOTONE_VERSION,
                                              "Programmable instrument host",
                                              Features};
 constexpr clap_id Base = 2100;
@@ -42,16 +51,32 @@ struct Instrument {
   clap_plugin_t plugin{};
   const clap_host_t *host;
   HWND pane = nullptr;
-  int drag = -1, page = 0;
+  std::shared_ptr<Panel> panel;
+  double scale = GetDpiForSystem() / 96.;
+  bool hostScale = false;
+  int width = int(760 * scale), height = int(600 * scale);
+  void rescale(double next) {
+    width = int(std::lround(width * next / scale));
+    height = int(std::lround(height * next / scale));
+    scale = next;
+  }
   float rate = 48000;
   fs::path source;
   fs::file_time_type stamp{};
-  std::string status = "Built-in";
+  // "builtin", "file" while following source, or "project".
+  std::string origin = "builtin";
+  Json error;
+  unsigned rev = 1;
   std::atomic<Runtime *> active{};
   std::atomic<unsigned> readers{0};
   std::unique_ptr<Runtime> current;
   std::vector<std::unique_ptr<Runtime>> retired;
-  std::atomic<bool> dirty[Num]{};
+  // The audio thread normally has no edits to flush. Only exchange words
+  // with pending edits instead of issuing 128 locked writes per audio block.
+  std::atomic<uint64_t> dirty[(Num + 63) / 64]{};
+  void markEdited(unsigned slot) {
+    dirty[slot / 64].fetch_or(uint64_t(1) << (slot % 64));
+  }
   struct Read {
     Instrument &s;
     Runtime *data;
@@ -72,8 +97,7 @@ struct Instrument {
     active.store(current.get());
     if (!readers.load())
       retired.clear();
-    drag = -1;
-    page = 0;
+    ++rev;
     auto ext =
         (const clap_host_params_t *)host->get_extension(host, CLAP_EXT_PARAMS);
     if (ext)
@@ -105,10 +129,15 @@ struct Instrument {
   }
   void open(const fs::path &path, bool follow = false) {
     auto time = fs::last_write_time(path);
-    Json data = Json::parse(std::ifstream(path, std::ios::binary));
+    std::ifstream file(path, std::ios::binary);
+    if (!file)
+      throw fs::filesystem_error(
+          "Unreadable", std::make_error_code(std::errc::permission_denied));
+    Json data = Json::parse(file);
     auto id = data.at("defaultPreset");
     if (follow) {
-      require(data.at("instrumentId") == current->pack.at("instrumentId"));
+      if (data.at("instrumentId") != current->pack.at("instrumentId"))
+        throw std::domain_error("Different instrument");
       id = current->pack["presets"][current->preset]["id"];
     }
     int i = 0;
@@ -120,13 +149,47 @@ struct Instrument {
     change(std::move(data), i, follow);
     source = path;
     stamp = time;
-    status = "Following file";
+    origin = "file";
+  }
+  // Open a file for the panel. A failure keeps the current sound.
+  void load(const fs::path &path, bool follow = false) {
+    Json failed;
+    try {
+      open(path, follow);
+      error = nullptr;
+      return;
+    } catch (const fs::filesystem_error &) {
+      failed = {{"code", "missing"}};
+    } catch (const std::domain_error &) {
+      failed = {{"code", "other"}};
+    } catch (const std::exception &e) {
+      failed = {{"code", "invalid"}, {"detail", e.what()}};
+    }
+    auto name = path.u8string();
+    failed["action"] = "load";
+    failed["file"] = std::string(name.begin(), name.end());
+    error = std::move(failed);
+  }
+  // Reload the followed file after it changed. True when there is news.
+  bool follow() {
+    if (source.empty())
+      return false;
+    std::error_code err;
+    auto t = fs::last_write_time(source, err);
+    if (err || t == stamp)
+      return false;
+    stamp = t;
+    load(fs::path(source), true);
+    return true;
   }
   void notify(Runtime &rt, const clap_output_events_t *out) {
     if (!out)
       return;
-    for (unsigned i = 0; i < Num; i++)
-      if (dirty[i].exchange(false)) {
+    for (unsigned word = 0; word < std::size(dirty); ++word) {
+      if (!dirty[word].load())
+        continue;
+      for (auto bits = dirty[word].exchange(0); bits; bits &= bits - 1) {
+        unsigned i = word * 64 + std::countr_zero(bits);
         clap_event_param_gesture_t g{};
         g.header = {sizeof(g), 0, CLAP_CORE_EVENT_SPACE_ID,
                     CLAP_EVENT_PARAM_GESTURE_BEGIN, 0};
@@ -142,6 +205,7 @@ struct Instrument {
         g.header.type = CLAP_EVENT_PARAM_GESTURE_END;
         out->try_push(out, &g.header);
       }
+    }
   }
   void event(Runtime &rt, const clap_event_header_t *h, float *l = nullptr,
              float *r = nullptr) {
@@ -266,10 +330,21 @@ const clap_plugin_params_t params = {
       *v = read.data->values[id - Base];
       return true;
     },
-    [](Plugin, clap_id id, double v, char *text, uint32_t n) {
+    [](Plugin p, clap_id id, double v, char *text, uint32_t n) {
+      Instrument::Read read(*obj(p));
+      for (auto &c : read.data->controls)
+        if (c.slot == int(id - Base) && !c.steps.empty())
+          return snprintf(text, n, "%s", c.label(v).c_str()) > 0;
       return snprintf(text, n, "%.3f", v) > 0;
     },
-    [](Plugin, clap_id id, Text text, double *v) {
+    [](Plugin p, clap_id id, Text text, double *v) {
+      Instrument::Read read(*obj(p));
+      for (auto &c : read.data->controls)
+        for (size_t i = 0; c.slot == int(id - Base) && i < c.steps.size(); ++i)
+          if (c.steps[i] == text) {
+            *v = c.normalize(c.low + double(i));
+            return true;
+          }
       char *end;
       *v = strtod(text, &end);
       return end != text && !*end && *v >= 0 && *v <= 1;
@@ -329,7 +404,8 @@ const clap_plugin_state_t state = {
         }
         s->install(std::move(rt));
         s->source.clear();
-        s->status = "Project snapshot";
+        s->origin = "project";
+        s->error = nullptr;
         return true;
       } catch (...) {
         return false;
@@ -375,6 +451,8 @@ const clap_plugin_factory_t factory = {
                    i,
                    [](Plugin) { return true; },
                    [](Plugin p) {
+                     if (auto panel = obj(p)->panel)
+                       panel->close();
                      gui.destroy(p);
                      delete obj(p);
                    },
