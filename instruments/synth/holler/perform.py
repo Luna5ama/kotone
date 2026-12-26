@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 from mido import MetaMessage, MidiFile, MidiTrack
@@ -12,12 +13,12 @@ from mido import MetaMessage, MidiFile, MidiTrack
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 import f308
+import f308_bench as bench
 import f308_music as music
+from loudness import measure
 
 
-def save(path, audio, gain):
-    data = audio.copy()
-    data[:, -4800:] *= np.linspace(1.0, 0.0, 4800)
+def save(path, data, gain):
     subprocess.run(
         [
             "ffmpeg",
@@ -69,12 +70,31 @@ def test_keys(path):
     return score, 6.5
 
 
-def run(args):
+def run(args, tmp):
     args.out.mkdir(parents=True, exist_ok=True)
     perf = test_keys(args.out / "Holler - Three Calls.mid")
     bank = json.loads(args.package.read_bytes())
-    calls = f308.render(f308.make(args.package, 0, {}, args.vst), perf, 48000, 64)
+    state, raw = tmp / "voice.state", tmp / "render.f32"
+
+    def render(index, score):
+        # This host has no transport. Holler's fallback matches the 128 BPM MIDI.
+        bench.prepare(state, f308.make(args.package, index, {}, args.vst))
+        _, x = bench.run(args.host, args.vst, state, raw, score, 48000, 128, 1)
+        x[:, -4800:] *= np.linspace(1, 0, 4800)
+        return x
+
+    calls = render(0, perf)
     save(args.out / "Holler - Three Calls.wav", calls, 0.72 / np.max(abs(calls)))
+    comparison = []
+    for start, key in ((0.15, 76), (2.15, 69)):
+        music.note(comparison, start, key, 100, 0.375)
+    pair = []
+    indices = {p["id"]: i for i, p in enumerate(bank["presets"])}
+    for name in ("call", "reply"):
+        x = render(indices[name], (comparison, 4))
+        pair.append(x * 10 ** ((-18.5 - measure(raw)["lufs"]) / 20))
+    assert np.max(np.abs(pair)) < 0.98
+    save(args.out / "Holler - Echo AB.wav", np.hstack(pair), 1)
     notes = []
     for t, k, v, d in [
         (0, 76, 100, 0.375),
@@ -84,10 +104,7 @@ def run(args):
         music.note(notes, t, k, v, d)
     clips = []
     for i, preset in enumerate(bank["presets"]):
-        x = f308.render(
-            f308.make(args.package, i, {}, args.vst), (notes, 4), 48000, 128
-        )
-        x[:, -4800:] *= np.linspace(1, 0, 4800)
+        x = render(i, (notes, 4))
         clips.append(x)
         print(4 * i, preset["id"], float(np.max(abs(x))), flush=True)
     tour = np.hstack(clips)
@@ -99,4 +116,6 @@ if __name__ == "__main__":
     parser.add_argument("package", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--vst", type=Path, default=f308.VST)
-    run(parser.parse_args())
+    parser.add_argument("--host", type=Path, default=bench.HOST)
+    with TemporaryDirectory() as work:
+        run(parser.parse_args(), Path(work))

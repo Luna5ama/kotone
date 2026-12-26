@@ -25,8 +25,8 @@ def phrase(notes, seconds, extra=()):
     return music.sort(events), seconds
 
 
-def check_space(plugin):
-    """Catch alternating stereo beats and a reflected second attack."""
+def check_space(plugin, limits):
+    """Check stereo stability and the chosen room's early decay."""
     keys = [76, 69, 72, 79, 64, 76]
     seq = phrase([(0.06 + 2 * i, k, 100, 0.435) for i, k in enumerate(keys)], 12.5)
     audio = f308.render(plugin, seq, 48000, 128)
@@ -37,16 +37,42 @@ def check_space(plugin):
     wobble = float(np.std(left - right, axis=-1).mean())
     attack = f308.rms(notes[:, :, 1440:12480])
     late = f308.rms(notes[:, :, 18240:27840])
-    echo = float(f308.db(late / attack))
+    decay = float(f308.db(late / attack))
     assert wobble < 2.0, wobble
-    assert -15 < echo < -4, echo
-    return {"onset_lr_std_db": wobble, "late_to_attack_db": echo}
+    assert limits[0] < decay < limits[1], decay
+    return {"onset_lr_std_db": wobble, "late_to_attack_db": decay}
+
+
+def check_echo(args, tmp, make):
+    """The native test host supplies no transport. Check the 128 BPM fallback."""
+    rate = 48000
+    note = phrase([(0, 76, 100, 0.10)], 1.5)
+    state = tmp / "mono.state"
+
+    def render(echo):
+        bench.prepare(state, make(space=0, echo=echo, release=0))
+        return bench.run(
+            args.host, args.vst, state, tmp / "mono.f32", note, rate, 128, 1
+        )[1]
+
+    voice = render(0)
+    repeat = render(100) - voice
+    delay = round(rate * 45 / 128)
+    assert not repeat[:, :delay].any()
+    assert np.max(abs(repeat[:, delay : delay + 480])) > 1e-5
+    assert np.max(abs(repeat[0] - repeat[1])) < 1e-6
+    assert np.max(abs(repeat[:, 2 * delay :])) < 1e-6
+    return delay
 
 
 def check(args, tmp):
     bank = json.loads(args.package.read_bytes())
     assert bank["defaultPreset"] == bank["presets"][0]["id"] == "call"
-    assert len(bank["controls"]) == len(bank["presets"][0]["values"])
+    defaults = {c["id"]: c["default"] for c in bank["controls"]}
+    assert defaults == bank["presets"][0]["values"]
+    assert (defaults["space"], defaults["tail"], defaults["echo"]) == (88, 76, 0)
+    reply = next(i for i, p in enumerate(bank["presets"]) if p["id"] == "reply")
+    assert bank["presets"][reply]["values"] == defaults | {"echo": 56}
     output = {}
 
     def make(index=0, **changes):
@@ -68,7 +94,10 @@ def check(args, tmp):
         ],
         9,
     )
-    output["space"] = check_space(make())
+    output["space"] = check_space(make(), (-5, -3))
+    output["previous_space"] = check_space(make(space=65, tail=53), (-15, -4))
+    output["echo_space"] = check_space(make(reply), (-4, -1.5))
+    output["echo_delay_frames_48k"] = check_echo(args, tmp, make)
     restored = load_plugin(str(args.vst.resolve()))
     presets = {}
     for i, item in enumerate(bank["presets"]):
@@ -102,7 +131,7 @@ def check(args, tmp):
         name = c["id"]
         if name == "level":
             continue
-        test = play(single, **{name: 0})
+        test = play(single, **{name: 0 if c["default"] else 100})
         changes[name] = float(f308.rms(test - base) / f308.rms(base))
         assert changes[name] > 0.0001, name
     output["control_delta"] = changes
@@ -139,10 +168,12 @@ def check(args, tmp):
         m["bitcode"] = {}
     wasm = tmp / "portable.kotone"
     wasm.write_text(json.dumps(bank), encoding="utf8")
-    y = f308.render(f308.make(wasm, 0, {}, args.vst), line)
-    error = float(f308.rms(y - presets["call"]) / f308.rms(presets["call"]))
-    output["wasm_relative_rms"] = error
-    assert error < 0.02, error
+    for index in (0, reply):
+        name = bank["presets"][index]["id"]
+        y = f308.render(f308.make(wasm, index, {}, args.vst), line)
+        error = float(f308.rms(y - presets[name]) / f308.rms(presets[name]))
+        output["wasm_relative_rms" if index == 0 else "wasm_reply_relative_rms"] = error
+        assert error < 0.02, error
     bench.prepare(tmp / "voice.state", make())
     results = []
     for rate in (44100, 48000, 96000):

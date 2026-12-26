@@ -18,6 +18,7 @@ enum Control {
   Tail,
   Width,
   Level,
+  Echo,
   Count
 };
 
@@ -118,7 +119,7 @@ struct Singer {
       amp = crowd * .48f * smooth(t / .059f) * (.67f + .36f * open);
       lip = .82f - .27f * leap;
       colour = 1.06f + .15f * leap;
-      // The quieter singer takes over as the leading vowel closes.
+      // The quieter singer recedes as the leading vowel closes.
       amp *= 1 - .46f * relax;
       break;
     default:
@@ -184,7 +185,7 @@ struct Singer {
 struct Voice {
   Singer layer[singers];
   Mode throat, mouth, exhale;
-  unsigned seed;
+  unsigned seed, echoFrames;
   int key, age;
   bool active, held, choke;
   float hz, speed, velo, gate, gateRate, hiss, hissStep, lastM, lastS, rank;
@@ -356,9 +357,41 @@ struct Room {
   }
 };
 
+// One centered, band-limited repeat. Schedule the dry voice into a future
+// slot so that a later tempo change cannot pitch-bend a call in flight.
+// The return goes into the same room, never back into the delay.
+struct Reply {
+  static constexpr unsigned mask = (1u << 19) - 1;
+  float line[mask + 1];
+  unsigned at, frames;
+  float bass, top, soft, bassStep, topStep, sampleRate;
+
+  void tempo(float bpm) {
+    if (bpm >= 10.f && bpm <= 999.f)
+      frames = unsigned(fminf(float(mask), 45.f * sampleRate / bpm + .5f));
+  }
+  void init(float sr) {
+    sampleRate = sr;
+    tempo(128.f);
+    bassStep = 1 - expf(-tau * 210.f / sr);
+    topStep = 1 - expf(-tau * 1880.f / sr);
+  }
+  void send(const Voice &v) { line[(at + v.echoFrames) & mask] += v.lastM; }
+  float read() {
+    const float x = line[at];
+    line[at] = 0;
+    at = (at + 1) & mask;
+    bass = clean(bass + bassStep * (x - bass));
+    top = clean(top + topStep * (x - bass - top));
+    soft = clean(soft + topStep * (top - soft));
+    return soft;
+  }
+};
+
 struct State {
   Voice voices[poly];
   Room room;
+  Reply reply;
 
   bool ready, pedal;
   float bend, wheel, bendNow, wheelNow, p[Count], slew, fade, stealM, stealS;
@@ -367,7 +400,7 @@ struct State {
     for (int j = 0; j < Count; ++j)
       p[j] = sat(controls[j] * .01f);
     room.init(sr);
-
+    reply.init(sr);
     room.tune(p[Tail]);
     slew = 1 - expf(-102.f / sr);
     fade = expf(-650.f / sr);
@@ -378,6 +411,8 @@ struct State {
       wheel = sat(value);
     if (key == -3)
       bend = fmaxf(-1.f, fminf(1.f, value));
+    if (key == -4)
+      reply.tempo(value);
     if (key == -5)
       pedal = value >= .5f;
     if (key < 0 || key > 127)
@@ -400,6 +435,7 @@ struct State {
       stealS += pick->lastS;
     }
     pick->start(key, hz, sat(value), p[Length], ++serial);
+    pick->echoFrames = reply.frames;
   }
 };
 static_assert(sizeof(State) <= 4 * 1024 * 1024);
@@ -427,9 +463,12 @@ extern "C" void kotone_v1(void *memory, float *left, float *right,
       if (v.active) {
         if (v.age % grain == 0)
           v.update(sr, s.p, s.bendNow, s.wheelNow, s.pedal);
-        if (v.active)
+        if (v.active) {
           v.mix(mid, side);
+          s.reply.send(v);
+        }
       }
+    mid += .82f * s.p[Echo] * s.reply.read();
     if ((s.tick++ & 127u) == 0)
       s.room.tune(s.p[Tail]);
     float wet, wide;
