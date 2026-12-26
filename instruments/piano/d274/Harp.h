@@ -4,7 +4,7 @@
 // The first three orders already live in StringGroup. Extra modes use
 // the same tuning curve, a separate loss law and no recirculating bus.
 struct OpenModes {
-  Modes x, y, c, s, step, hit, tilt, side;
+  Modes x, y, c, s, step, hit, tilt, side, aperture;
 };
 
 static inline Modes pairs(Vec a) {
@@ -50,6 +50,12 @@ struct OpenStrings {
           m.s[lane] = sinf(angle) * loss;
           m.c[lane] = cosf(angle) * loss;
           m.step[lane] = 1.82f * coupling / sr;
+          // Finite mobility across the bridge attenuates the spatially
+          // common short-wave impulse more than the narrow resonant load.
+          // Preserve the incident string's pressure after hammer separation.
+          float ratio = f / 351.f;
+          float square = ratio * ratio;
+          m.aperture[lane] = .917f / (1.f + square * square) - .675f;
           // Opposite signs on adjacent nodal regions keep a single
           // common impulse from launching all partials in phase.
           float polarity = sinf(2.75f * k + 1.421f * n + .113f * k * n);
@@ -63,7 +69,8 @@ struct OpenStrings {
   }
 
   void accumulate(int g, int frames, Vec gates, Vec damp, const Vec *self,
-                  const float *l, const float *r, Vec *mid, Vec *side) {
+                  const float *l, const float *r, Vec *mid, Vec *side,
+                  float bloom) {
     Modes gate = pairs(gates), d = pairs(damp);
     Modes pulse[Block], torque[Block], pressure[Block];
     Vec position = {origin[4 * g], origin[4 * g + 1], origin[4 * g + 2],
@@ -81,7 +88,10 @@ struct OpenStrings {
       auto &m = modes[j];
       Modes x = m.x, y = m.y;
       Modes c = d * m.c, s = d * m.s;
-      Modes step = gate * m.step, hit = gate * m.hit, tilt = gate * m.tilt;
+      float depth = fminf(bloom, 1.2f);
+      Modes step = gate * m.step * (1.f + .37f * depth);
+      Modes pickup = gate * (1.f + depth * m.aperture);
+      Modes hit = pickup * m.hit, tilt = pickup * m.tilt;
       auto ring = [&](int i, Modes input) {
         x += input;
         Modes nx = x * c - y * s;

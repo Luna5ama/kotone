@@ -18,18 +18,28 @@ using Vec = float __attribute__((ext_vector_type(4)));
 // LLVM lowers this group to the available vector width on the target.
 using Modes = float __attribute__((ext_vector_type(Lanes)));
 struct Group {
-  Modes x, y, c, s, l, ql, r, qr, drive, pickup, front, feltLoss;
+  Modes x, y, c, s, l, ql, r, qr, drive, pickup, front, feltLoss, contactLoss,
+      edge, partner;
   int expires;
 };
-// Panel indices 0..26 retain the previous control mapping. New
-// controls 27..30 are voicing, position, open strings and axial motion.
+// Keep slots 0..30 stable. Hammer edge, String bloom and Bass felt
+// occupy 31..33. Keybed and Attack profile use 34..35. With the new
+// controls at zero a previously saved instrument keeps its projection.
 #include "Longitudinal.h"
-#include "Response.h"
 #include "Projection.h"
-#include "Rim.h"
 #include "Regulation.h"
+#include "Response.h"
+#include "Rim.h"
+#include "Transfer.h"
+static inline float sum(Vec v);
+#include "Keybed.h"
+#include "Wedge.h"
 struct Voice {
+  Wedge wedge;
+  Keybed bed;
   Longitudinal axial[2];
+  float axialFelt, padDepth, padTravel;
+  float seatDepth, seatStep, cushionLeft;
   Vec secondaryDrive;
   Modes trebleDrive;
   float earlyLoss, lateRecovery, rimRise, rimStep, rimLevel;
@@ -37,6 +47,9 @@ struct Voice {
   Modes shockX, shockY, shockC, shockS, shockInput;
   Modes cabinetDrive;
   float lead, leadStep, punch, punchLoss, skinSigma;
+  float wave, waveStep, waveEnd;
+  float prompt, promptLoss, toLate;
+  int promptEnd;
   float registerDrive, registerTilt, sustain, sustainWeight;
   int frontEnd;
   int shockLength;
@@ -84,7 +97,6 @@ struct StringGroup {
   Vec self[Block];
   bool ringing;
 };
-static inline float sum(Vec);
 #include "Harp.h"
 #include "Treble.h"
 struct Bridge {
@@ -110,14 +122,24 @@ static inline void bump(Returns &m, float sr, float delay, float impulse) {
   m.queue[(m.pos + n) & 32767] += impulse;
   m.active = int(1.72f * sr);
 }
-static void keyBack(Returns &m, float sr, int k, int speed) {
+static void keyBack(Returns &m, float sr, int k, int speed, float pad) {
   float energy = .00017f + .00037f * speed / 127.f;
   // The balance rail takes a first quiet shock. Fall onto the rear cushion
   // and a weaker rebound follow. The heavier bass keys return later.
   float delay = .087f + .017f * (108 - k) / 87.f + .0012f * ((7 * k) % 11);
   bump(m, sr, .014f + .0009f * (k % 9), .26f * energy);
   bump(m, sr, .53f * delay, -.34f * energy);
-  bump(m, sr, delay, energy);
+  // A heavier key compresses the back rail cloth for longer. Spread
+  // only its return over the contact, keeping the total impulse.
+  float cloth = pad * fminf(1.f, fmaxf(0.f, (52.f - k) / 20.f));
+  if (cloth > 0) {
+    float step = .00073f;
+    float outer = .226f * cloth;
+    bump(m, sr, delay - step, outer * energy);
+    bump(m, sr, delay + step, outer * energy);
+    bump(m, sr, delay, (1.f - 2.f * outer) * energy);
+  } else
+    bump(m, sr, delay, energy);
   bump(m, sr, delay + .012f + .0004f * (k % 7), -.36f * energy);
 }
 static void returnSound(Returns &m, float sr, float &a, float &b, float gain) {
@@ -249,6 +271,7 @@ struct FeltMemory {
   float fast, slow;
 };
 struct Piano {
+  float pad[88];
   unsigned long long clock;
   FeltMemory previous[88];
   Projection projection;
@@ -457,7 +480,7 @@ static inline float woundFilter(float f, float shallow) {
 }
 static void excite(Action &a, Voice &v, int key, int hi, float t, float vol,
                    float rate, float focus, float seat, float shallow,
-                   float surfaceDrive) {
+                   float surfaceDrive, float clarity) {
   if (!a.delay) {
     a.rng = UInt4{98123, 2288101, 15944867, 437133};
     a.slow = expf(-7.4f / rate);
@@ -524,6 +547,22 @@ static void excite(Action &a, Voice &v, int key, int hi, float t, float vol,
       float weight = clamp((key - 51.f) / 22, 0, 1);
       slow *= 1 + .21f * weight;
       fast *= 1 + .13f * weight;
+    }
+    if (clarity > 0.f) {
+      // A treble key can excite the key bed briefly below the lowest
+      // speaking mode. Transfer this motion to the fast reservoir instead
+      // of sustaining a stochastic low-frequency floor under the note.
+      float trebleKey = clamp((key - 60.f) / 19.f, 0, 1);
+      float sub = clamp(1.54f - 1.82f * boardHz[i] / keys[key - 21].f0, 0, 1);
+      float rank = clamp(1.f - fabsf(key - 82.f) / 15.f, 0.f, 1.f);
+      float band = clamp((boardHz[i] - 410.f) / 740.f, 0, 1) *
+                   clamp((6200.f - boardHz[i]) / 2600.f, 0, 1);
+      float diffuse = .54f * rank * band;
+      float fraction =
+          fminf(.91f, clarity * (.84f * trebleKey * sub + diffuse));
+      float moved = .66f * fraction * slow * slow;
+      slow *= sqrtf(1.f - fraction);
+      fast = sqrtf(fast * fast + moved / (boardHz[i] < 400 ? .65f : 1.f));
     }
     v.bodyDrive[i / 4][j] = .66f * slow * slow;
     f.slow[j] += v.bodyDrive[i / 4][j] * (1 - upper);
@@ -620,12 +659,15 @@ static int choose(Piano &p, float sr) {
   p.fadeR += p.voices[slot].lastR;
   return slot;
 }
+#include "Radiation.h"
+
 static void strike(Piano &s, int key, float hz, float vel, float rate,
                    const float *p) {
   const auto &k = keys[key - 21];
   if (!s.presses[key - 21])
     ++s.held;
   s.presses[key - 21] = int(127 * vel + .5f);
+  s.pad[key - 21] = p[33];
   float returning = 0;
   float openness = lift(s.pedal, p);
   for (int i = 0; i < s.high; i++) {
@@ -719,6 +761,14 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   float direct = fminf(p[27], 1.f) * (1.f - p[28]);
   float correction =
       direct * voiceTrim(reg.stage) + p[28] * voiceTrim(reg.player);
+  // The prompt and late projections partly redistribute the level of
+  // individual keys. Balance them without modifying hammer speed, release
+  // timing, or the relative energy of the partials within the note.
+  if (p[32] > 0.f) {
+    const auto &paired = balanceD[key - 21];
+    float stage = voiceTrim(paired.stage), player = voiceTrim(paired.player);
+    correction += fminf(1.f, p[32]) * (stage + p[28] * (player - stage));
+  }
   volume *= expf(.000115129255f * correction);
   float central = direct * reg.projection[0] + p[28] * reg.projection[2];
   float lateral = direct * reg.projection[1] + p[28] * reg.projection[3];
@@ -734,7 +784,7 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   float surfaceDrive = 2.48f * loaded * loaded * midrange * p[27] *
                        (1.f - .6f * soft) * clamp(hardness, .6f, 1.35f);
   excite(s.action, v, key, hi, t, volume * (1 - .19f * soft), rate, focus,
-         p[28], shallow, surfaceDrive);
+         p[28], shallow, surfaceDrive, p[32]);
   float travel = .00129f + .00098f * (1 - vel) + .00022f * relative;
   travel += .00035f * clamp((48 - key) * .044f, 0, 1);
   travel += .00061f * clamp((key - 39) / 26.f, 0, 1);
@@ -762,12 +812,33 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   v.rimRise = p[28] * position.slow;
   v.rimLevel = 1.f + v.rimRise * .55f;
   v.rimStep = expf(-6.65f / rate);
+  const Attack profile = Attack::at(p[35]);
+  float pressureRise = fminf(1.25f, p[34]) * clamp((key - 29.f) / 17.f, 0, 1) *
+                       clamp((105.f - key) / 17.f, 0, 1);
+  pressureRise *= (.64f + .49f * vel) * (1 - .29f * soft);
+  buildup *= 1.f - profile.speed * pressureRise;
   v.growth = 1 - expf(-1.f / (buildup * rate));
   v.lead = 0;
   v.leadStep =
       1 -
       expf(-1.f / (rate * (.00125f + .00078f * (1 - vel) + .00046f * bass)));
   v.frontEnd = int(.050f * rate);
+  // The first trip of the short waves to the bridge radiates promptly.
+  // Use the actual pressure on this hammer and let its leading component
+  // subside as the motion spreads across the case and other strings.
+  float trebleCap = clamp((100.f - key) / 12.f, 0, 1);
+  float tenorEdge = clamp((key - 42.f) / 15.f, 0, 1);
+  float firm = clamp(.54f + .47f * vel + .3f * (hardness - 1.f), .39f, 1.21f);
+  float point = p[31] * (.19f + .81f * tenorEdge) * firm * (1.f - .34f * soft);
+  v.wave = point * (.085f + .915f * trebleCap);
+  // The front of the compressed felt spans a finite length. Even a
+  // hard blow averages the very short transverse waves under this
+  // footprint, beyond the band projected by the initial bridge motion.
+  float contactWidth =
+      clamp((key - 33.f) / 13.f, 0, 1) * clamp((96.f - key) / 10.f, 0, 1);
+  float footprint = p[31] * contactWidth * (.12f + .175f * loaded);
+  v.waveStep = expf(-1.f / (rate * (.0124f + .0058f * (1.f - vel))));
+  v.waveEnd = 1.f / (.012f * rate);
   const float *levels = strikeLog[key - 21];
   float reference =
       expf(levels[hi - 1] + t * (levels[hi] - levels[hi - 1])) * volume;
@@ -797,6 +868,7 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   v.shockX = v.shockY = Modes(0);
   v.shockLength = knock > 0 ? int(rate * .095f) : 0;
   v.punch = articulation * (.032f + .077f * vel) * (1 - .40f * treble);
+  v.punch += profile.push * pressureRise * knock;
   v.punchLoss = expf(-72.f / rate);
   // Four nominal velocity anchors associated with recorded dynamics.
   constexpr float anchors[4] = {20, 71, 98, 127};
@@ -889,9 +961,44 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
         4.08f,  3.74f,  3.1f,   2.78f,  3.43f,  4.67f, 6.35f};
     tensionRatio *= exp2f(voiceAmount * cents[key - 81] / 1200.f);
   }
+  // One transfer time per key. Share the evolving pressure ratio across
+  // string orders, including during short notes and re-pedaling.
+  const auto &curve = pressureMap[key - 21];
+  float tau = curve.seconds * p[2] * rate;
+  v.prompt = 1.f;
+  v.promptLoss = expf(-1.f / tau);
+  v.promptEnd = p[32] > 0.f ? int(6.f * tau) : 0;
+  v.toLate = 1.f / tau;
+  // The heaviest wound strings have lower transverse bandwidth under
+  // the hammer, and lose more axial energy when the damper returns.
+  float cushion = p[33] * clamp((53.f - key) / 15.f, 0, 1);
+  float winding = clamp((43.f - key) / 14.f, 0, 1);
+  v.axialFelt = cushion * (.255f + .165f * winding);
+  v.padDepth = fminf(1.f, p[33]) * clamp((59.f - key) / 17.f, 0, 1);
+  v.padTravel = 1.f;
+  float wedge = clamp(1.f - fabsf(key - 36.f) / 6.6f, 0, 1);
+  wedge = wedge * wedge * (3.f - 2.f * wedge);
+  // The heaviest winding broadens the reaction under a single bass
+  // damper. Roll off its scattered component as the courses get shorter.
+  float single = clamp((34.f - key) / 6.5f, 0, 1);
+  single = single * single * (3.f - 2.f * single);
+  single *= 1.f - .29f * light * light;
+  v.wedge.prepare(k, rate, tensionRatio, p[1],
+                  v.padDepth * (1.64f - 1.36f * wedge + 3.92f * single),
+                  .042f - .029f * wedge + .062f * single);
+  // A wedge initially stops the large transverse excursion. The
+  // remaining motion radiates less efficiently through the bridge.
+  // Reserve this loss for the tenor and three-string courses, tapering it
+  // again where the dampers end.
+  float seat = clamp((key - 37.f) / 12.f, 0, 1);
+  float seated =
+      seat * seat * (3.f - 2.f * seat) * clamp((90.f - key) / 18.f, 0, 1);
+  v.cushionLeft = 1.f;
+  v.seatDepth = p[32] * seated * (1.003f - .127f * vel);
+  v.seatStep = 1.f - expf(-1.f / (.029f * p[7] * rate));
   for (int bank = 0; bank < 2; ++bank)
     v.axial[bank].start(key, rate, vel, 1.65f * reference * p[30] / v.gain,
-                        tensionRatio, p[1], p[2], sigma, bank * Lanes);
+                        tensionRatio, p[1], p[2], sigma, bank * Lanes, cushion);
   // The radiation coefficients use the analytic string coordinates at
   // six milliseconds. Move that phase origin to the centre of pressure.
   float impulse = 0, moment = 0;
@@ -900,6 +1007,8 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
     moment += sample * v.force[sample];
   }
   int natural = int(rate * (travel + coeff(6)) - v.contacts / 2);
+  v.bed.strike(key, rate, vel, sigma, hardness, reference * knock,
+               moment / impulse, soft, p[34], profile);
   float dTime = (natural + moment / impulse) / rate - .006f;
   // Low register overtones share the bass bridge. Return some of the
   // lower soundboard radiation without boosting subsonic resonances.
@@ -935,6 +1044,8 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
       sigmaMode +=
           clamp(change, fmaxf(-.14f * m.loss, .17f - m.loss), .24f * m.loss);
     }
+    if (p[32] > 0.f)
+      sigmaMode += shoulderLoss(k, m, key, f, hz, p[32]);
     float loss = expf(-sigmaMode / (rate * p[2]));
     float a = m.drive[hi - 1], b = m.drive[hi];
     // Interpolate amplitudes in log space to keep pianissimo controllable.
@@ -948,6 +1059,12 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
       amp *= 1.f + scale * p[28] * (shadow(f) - 1.f);
     }
     amp *= woundFilter(f, shallow);
+    if (m.order > 0 && footprint > 0.f) {
+      float ratio = f / 4760.f;
+      float square = ratio * ratio;
+      float power = square * square * square;
+      amp *= expf(-footprint * power / (1.f + power));
+    }
     // Bass radiator projection. A live hall and a stage pair disagree most
     // near 80 Hz. Apply a bounded bell at the modal source, before coupling.
     if (f < 280.f) {
@@ -970,6 +1087,7 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
           clamp((key - 36) / 12.f, 0, 1) * clamp((79 - key) / 15.f, 0, 1);
       amp *= expf(bodyGain * (.74f * support) / (1 + .76f * q * q));
     }
+    woundRadiation(amp, m, key, f, cushion, winding, light);
     if (m.order == -1)
       amp *= p[16] * (1.f + .24f * clamp((key - 35) / 22.f, 0, 1));
     if (m.order == -2)
@@ -994,6 +1112,7 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
     g.feltLoss[lane] =
         v.feltAmount * (.11f + .19f * bass - .062f * treble) * overtone +
         v.feltAmount * .074f * crownLoss;
+    damperLoss(g, lane, m, key, f, v.padDepth);
     g.c[lane] = cosf(angle) * loss;
     g.s[lane] = sinf(angle) * loss;
     float w = Tau * f * sigma;
@@ -1005,6 +1124,7 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
         articulation * (.027f + .565f * reach) * (1 - .58f * treble);
     // Keep the higher partials of a soft attack behind the hammer.
     g.front[lane] *= 1.f - voiceAmount * light * reach * .64f;
+    frontRadiation(g, lane, m, key, f, point, trebleCap);
     g.pickup[lane] = (m.pickup > 0 && g.drive[lane] > 1.e-13f)
                          ? m.pickup / g.drive[lane]
                          : 0;
@@ -1032,6 +1152,7 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
       g.r[lane] = same * g.r[lane] + other * l;
       g.qr[lane] = same * g.qr[lane] + other * ql;
     }
+    pairPressure(g, lane, m, curve, p[32], p[28]);
     float projection = g.l[lane] * g.l[lane] + g.ql[lane] * g.ql[lane] +
                        g.r[lane] * g.r[lane] + g.qr[lane] * g.qr[lane];
     energy = fmaxf(energy, projection * g.drive[lane] * g.drive[lane]);
@@ -1045,8 +1166,9 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   while (count % Lanes) {
     auto &g = v.groups[count / Lanes];
     int j = count % Lanes;
-    g.feltLoss[j] = g.front[j] = g.pickup[j] = g.drive[j] = g.x[j] = g.y[j] =
-        g.c[j] = g.s[j] = g.l[j] = g.r[j] = g.ql[j] = g.qr[j] = 0;
+    g.partner[j] = g.edge[j] = g.contactLoss[j] = g.feltLoss[j] = g.front[j] =
+        g.pickup[j] = g.drive[j] = g.x[j] = g.y[j] = g.c[j] = g.s[j] = g.l[j] =
+            g.r[j] = g.ql[j] = g.qr[j] = 0;
     ++count;
   }
   v.count = count / Lanes;
@@ -1056,7 +1178,7 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
 }
 
 static void couple(Piano &p, float *l, float *r, int frames, float sr,
-                   float pedal, float amount, float field) {
+                   float pedal, float amount, float field, float bloom) {
   auto &bridge = p.bridge;
   if (!bridge.initialized) {
     bridge.closed = expf(-43 / sr);
@@ -1111,7 +1233,8 @@ static void couple(Piano &p, float *l, float *r, int frames, float sr,
     Vec c = g.c * damp, s = g.s * damp;
     // Subtract the struck key before either sympathetic bank is driven.
     if (group < 10)
-      upper.accumulate(group, frames, gates, damp, g.self, l, r, mid, sideward);
+      upper.accumulate(group, frames, gates, damp, g.self, l, r, mid, sideward,
+                       bloom);
     Vec drive = g.step * gates;
     Vec x = g.x, y = g.y;
     Modes hdamp = __builtin_shufflevector(damp, damp, 0, 1, 2, 3, 0, 1, 2, 3);
@@ -1234,7 +1357,7 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
     v.contactAge = 0;
   v.engaged = v.seated || pressure > 0;
   const bool damp = v.engaged || v.damper > 0;
-  float attenuation[Block], absorption[Block];
+  float attenuation[Block], absorption[Block], initial[Block];
   if (damp) {
     const float gap = .48f * pedal * (.72f + .28f * pedal);
     const float slope = 1.f / (.06f + .92f * gap);
@@ -1264,7 +1387,8 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
         v.transferred = true;
       }
       ++v.contactAge;
-      float elapsed = (v.closing || edge <= 0.f ? v.closing : v.contactAge) / sr;
+      float elapsed =
+          (v.closing || edge <= 0.f ? v.closing : v.contactAge) / sr;
       float a = v.damping[0], b = v.damping[1], c = v.damping[2];
       float absorb = a + (b - a) * clamp((elapsed - .080f) / .168f, 0, 1) +
                      (c - b) * clamp((elapsed - .37f) / .31f, 0, 1) +
@@ -1289,14 +1413,45 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
       float rail = 1 - v.feltAmount * (1 - loss);
       absorption[i] = strength * effective;
       attenuation[i] = 1 - absorption[i] * rail;
+      if (v.seatDepth > 0.f && v.cushionLeft > 1.e-7f) {
+        float brush = v.seated ? 1.f : pressure * pressure;
+        float depth = v.cushionLeft * v.damper * v.seatStep * effective;
+        v.cushionLeft -= depth;
+        attenuation[i] *= 1.f - depth * brush * v.seatDepth;
+      }
       v.swing *= attenuation[i];
+      // The first contact has the highest spatial contrast. Deplete
+      // it with the actual absorbed motion; a lift pauses the process.
+      if (v.padDepth > 0) {
+        float fresh = v.seated ? 1.f : pressure;
+        initial[i] = absorption[i] * v.padDepth * v.padTravel * fresh;
+        v.padTravel *= fmaxf(0.f, 1.f - .64f * absorption[i]);
+        attenuation[i] += .27f * initial[i];
+      }
     }
   }
   Modes L[Block] = {}, R[Block] = {};
   for (auto &pairs : v.axial)
     if (v.age < pairs.end)
-      pairs.add(start, frames, v.age, v.contacts, v.force, L, R);
-  float leading[Block];
+      pairs.add(start, frames, v.age, v.contacts, v.force, L, R,
+                damp && v.axialFelt > 0 ? absorption : nullptr, v.axialFelt);
+  // The closed form of the coupled pressure contains the same
+  // exponential ratio for all orders. Share it across a voice and
+  // taper the last fraction, without tying the evolution to host blocks.
+  float prompt[Block] = {};
+  int promptEnd = start + v.promptEnd - v.age;
+  if (promptEnd > frames)
+    promptEnd = frames;
+  for (int i = start; i < promptEnd; ++i) {
+    float taper = fminf(1.f, (v.promptEnd - v.age - (i - start)) * v.toLate);
+    prompt[i] = v.prompt * taper * taper * (3.f - 2.f * taper);
+    v.prompt *= v.promptLoss;
+  }
+  // Pressure returning from this key drives the same frame as the impact.
+  const int ageAtStart = v.age;
+  float returning[Block];
+  int stop = start;
+  float leading[Block], wave[Block];
   int leadEnd = start + v.frontEnd - v.age;
   if (leadEnd > frames)
     leadEnd = frames;
@@ -1305,6 +1460,9 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
     v.lead += v.leadStep * (1 - v.lead);
     bodyRise += v.growth * (1 - bodyRise);
     leading[i] = v.lead / fmaxf(1.e-7f, bodyRise) - 1;
+    float fade = fminf(1.f, (v.frontEnd - v.age - (i - start)) * v.waveEnd);
+    wave[i] = v.wave * v.lead * fade * fade * (3.f - 2.f * fade);
+    v.wave *= v.waveStep;
   }
   for (int j = 0; j < v.count; j++) {
     auto &m = v.groups[j];
@@ -1315,7 +1473,8 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
     int i = start;
     for (; i < end && v.age + i - start < v.contacts; i++) {
       x += m.drive * v.force[v.age + i - start];
-      Modes u = 1.f + m.front * leading[i];
+      Modes u = (1.f + m.front * leading[i] + m.edge * wave[i]) *
+                (1.f + m.partner * prompt[i]);
       L[i] += (x * m.l + y * m.ql) * u;
       R[i] += (x * m.r + y * m.qr) * u;
       Modes nx = x * m.c - y * m.s;
@@ -1323,7 +1482,8 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
       x = nx;
     }
     for (; i < end && i < leadEnd; ++i) {
-      Modes u = 1.f + m.front * leading[i];
+      Modes u = (1.f + m.front * leading[i] + m.edge * wave[i]) *
+                (1.f + m.partner * prompt[i]);
       L[i] += (x * m.l + y * m.ql) * u;
       R[i] += (x * m.r + y * m.qr) * u;
       Modes nx = x * m.c - y * m.s;
@@ -1332,15 +1492,36 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
     }
     // Apply order-dependent losses only after the fast wave returns.
     // A free string stays on the common inner loop.
+    if (damp && v.padDepth > 0) {
+      for (; i < end; ++i) {
+        Modes u = 1.f + m.partner * prompt[i];
+        L[i] += (x * m.l + y * m.ql) * u;
+        R[i] += (x * m.r + y * m.qr) * u;
+        Modes loss =
+            1.f - (m.feltLoss * absorption[i] + m.contactLoss * initial[i]);
+        Modes nx = x * m.c - y * m.s;
+        y = (y * m.c + x * m.s) * loss;
+        x = nx * loss;
+      }
+    }
     if (damp && v.feltAmount > 0) {
       for (; i < end; i++) {
-        L[i] += x * m.l + y * m.ql;
-        R[i] += x * m.r + y * m.qr;
+        Modes u = 1.f + m.partner * prompt[i];
+        L[i] += (x * m.l + y * m.ql) * u;
+        R[i] += (x * m.r + y * m.qr) * u;
         Modes loss = 1.f - m.feltLoss * absorption[i];
         Modes nx = x * m.c - y * m.s;
         y = (y * m.c + x * m.s) * loss;
         x = nx * loss;
       }
+    }
+    for (; i < end && i < promptEnd; ++i) {
+      Modes u = 1.f + m.partner * prompt[i];
+      L[i] += (x * m.l + y * m.ql) * u;
+      R[i] += (x * m.r + y * m.qr) * u;
+      Modes nx = x * m.c - y * m.s;
+      y = y * m.c + x * m.s;
+      x = nx;
     }
     for (; i < end; i++) {
       L[i] += x * m.l + y * m.ql;
@@ -1404,6 +1585,7 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
       if (strings && note < 40)
         upper.own[note / 4][i][note % 4] += force;
     }
+    float shockL = 0, shockR = 0;
     if (v.age < v.shockLength) {
       gain *= 1.f + v.punch;
       v.punch *= v.punchLoss;
@@ -1414,15 +1596,23 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
       Vec contact = v.shockY.lo + v.shockY.hi;
       float mid = sum(contact),
             side = sum(contact * Vec{-.19f, .24f, -.09f, .17f});
-      left[i] += mid + side;
-      right[i] += mid - side;
+      shockL = mid + side;
+      shockR = mid - side;
     }
     if (v.contactTone != 0)
       v.contactTone =
           fabsf(v.contactTone) > 1.e-15f ? v.contactTone * v.contactDecay : 0;
     ++v.age;
-    v.lastL = gain * sum(L[i].lo + L[i].hi);
-    v.lastR = gain * sum(R[i].lo + R[i].hi);
+    float toneL = sum(L[i].lo + L[i].hi);
+    float toneR = sum(R[i].lo + R[i].hi);
+    if (v.padDepth > 0.f)
+      v.wedge.move(toneL, toneR, damp ? initial[i] : 0.f);
+    v.lastL = gain * toneL;
+    v.lastR = gain * toneR;
+    if (v.age <= v.bed.travel)
+      v.bed.transmit(v.lastL, v.lastR, shockL, shockR, v.age - 1);
+    left[i] += shockL;
+    right[i] += shockR;
     v.level =
         fmaxf(v.level * v.levelFall, fmaxf(fabsf(v.lastL), fabsf(v.lastR)));
     if (v.feltAmount > 0 && v.seated && v.level < 3.5e-7f &&
@@ -1432,9 +1622,16 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
     }
     if (strings)
       strings->self[i][(v.key - 21) % 4] += .5f * (v.lastL + v.lastR);
+    if (v.age <= v.bed.count) {
+      returning[i] = .5f * (v.lastL + v.lastR);
+      stop = i + 1;
+    }
     left[i] += v.lastL;
     right[i] += v.lastR;
   }
+  if (stop > start)
+    v.bed.ring(start, stop, ageAtStart, v.contacts, v.force, returning, left,
+               right);
 }
 } // namespace
 
@@ -1460,7 +1657,7 @@ extern "C" void kotone_v1(Piano *s, float *l, float *r, unsigned frames,
     else {
       if (s->presses[key - 21]) {
         --s->held;
-        keyBack(s->returns, sr, key, s->presses[key - 21]);
+        keyBack(s->returns, sr, key, s->presses[key - 21], s->pad[key - 21]);
         if (s->tailFrames < int(4 * sr))
           s->tailFrames = int(4 * sr);
       }
@@ -1513,7 +1710,7 @@ extern "C" void kotone_v1(Piano *s, float *l, float *r, unsigned frames,
       s->tailFrames -= n;
     while (s->high && !s->voices[s->high - 1].count)
       --s->high;
-    couple(*s, left, right, n, sr, pedal, p[13], p[29]);
+    couple(*s, left, right, n, sr, pedal, p[13], p[29], p[32]);
     for (int i = 0; i < n; i++) {
       float a = left[i] + s->fadeL, b = right[i] + s->fadeR;
       s->fadeL = fabsf(s->fadeL) > 1.e-18f ? s->fadeL * s->fadeFall : 0;

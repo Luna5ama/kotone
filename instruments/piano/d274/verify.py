@@ -84,18 +84,83 @@ def phrase(depth):
     return sorted(events, key=lambda e: e.time), 2.4
 
 
+def voicing_checks(render, program):
+    # Three separated notes in each of the exposed regions. Reset between
+    # strikes so that the previous key's tail cannot mask a control failure.
+    rate = 48000
+    duration = 1.2
+    frames = round(rate * duration)
+
+    def strikes(keys, edit=None):
+        events = []
+        for i, k in enumerate(keys):
+            t = duration * i
+            events.append(Message("note_on", note=k, velocity=95, time=t))
+            events.append(Message("note_off", note=k, time=t + 0.56))
+        y = render(program, (events, len(keys) * duration), reset=frames, edit=edit)
+        return y.reshape(2, len(keys), frames).astype(float)
+
+    def energy(x, start, end, lo, hi):
+        window = x[..., round(start * rate) : round(end * rate)]
+        fft = np.fft.rfft(window * np.hanning(window.shape[-1]))
+        f = np.fft.rfftfreq(window.shape[-1], 1 / rate)
+        power = np.sum(np.abs(fft[..., (f >= lo) & (f < hi)]) ** 2, axis=(0, 2))
+        return 10 * np.log10(np.maximum(1e-25, power))
+
+    singing = (60, 67, 72)
+    bright = strikes(singing)
+    plain = strikes(singing, {"edge": 0})
+    delta = energy(bright, 0.003, 0.022, 1600, 3900) - energy(
+        plain, 0.003, 0.022, 1600, 3900
+    )
+    if not np.median(delta) > 0.35:
+        raise ValueError(f"Missing pitched attack {delta}")
+    # Profile changes should be audible at the strike and then subside.
+    # Turning the rail off must neutralize all profiles.
+    no_rail = strikes(singing, {"keybed": 0, "attack": 0})
+    off = strikes(singing, {"keybed": 0, "attack": 3})
+    np.testing.assert_allclose(no_rail, off, rtol=0, atol=2e-6)
+    profiles = [strikes(singing, {"attack": n}) for n in (0, 1, 1.5, 2, 3)]
+    early = slice(round(0.003 * rate), round(0.034 * rate))
+    late = slice(round(0.20 * rate), round(0.48 * rate))
+    base = np.linalg.norm(no_rail[..., early])
+    distance = [
+        np.linalg.norm((a - b)[..., early]) / base
+        for a, b in zip(profiles, profiles[1:])
+    ]
+    diff = profiles[0] - profiles[-1]
+    if min(distance) < 0.001 or np.linalg.norm(diff[..., early]) < 0.04 * base:
+        raise ValueError(f"Missing keybed response {distance}")
+    if np.linalg.norm(diff[..., late]) > 0.1 * np.linalg.norm(diff[..., early]):
+        raise ValueError("Keybed projection persists into the held note")
+    print("Attack profile differences", np.round(distance, 4))
+    muted = strikes(singing, {"bloom": 0})
+    window = slice(round(0.23 * rate), round(0.51 * rate))
+    residual = np.linalg.norm((bright - muted)[..., window])
+    if not residual > 0.01 * np.linalg.norm(bright[..., window]):
+        raise ValueError("String bloom has no effect while a note is held")
+    bass = (24, 29, 33)
+    a = strikes(bass)
+    b = strikes(bass, {"cushion": 0})
+    stopped = energy(a, 0.64, 0.88, 1850, 5100) - energy(b, 0.64, 0.88, 1850, 5100)
+    print("Attack and bass release changes (dB)", np.round(delta, 2), np.round(stopped, 2))
+    if not np.median(stopped) < -0.5:
+        raise ValueError("Insufficient upper partial loss under the bass damper")
+
+
 def check(args, folder):
     states = {}
 
-    def render(program, score, rate=48000, block=256, reset=0, bank=args.bank):
-        if (bank, program) not in states:
+    def render(program, score, rate=48000, block=256, reset=0, bank=args.bank, edit=None):
+        key = bank, program, tuple(sorted((edit or {}).items()))
+        if key not in states:
             state = folder / f"program-{len(states)}.state"
-            prepare(state, make(bank, program, vst=args.vst))
-            states[bank, program] = state
+            prepare(state, make(bank, program, overrides=edit, vst=args.vst))
+            states[key] = state
         return run(
             args.host,
             args.vst,
-            states[bank, program],
+            states[key],
             folder / "audio.f32",
             score,
             rate,
@@ -138,18 +203,49 @@ def check(args, folder):
     print("First partial pedal steps (dBFS)", np.round(edge, 2))
     if not np.all(np.diff(edge) > 0):
         raise ValueError(f"Discontinuity at the start of half pedaling {edge}")
+    controls = [c["id"] for c in data["controls"]]
+    if controls[31:34] != ["edge", "bloom", "cushion"]:
+        raise ValueError("Unexpected D274 control order")
+    if controls[34:36] != ["keybed", "attack"]:
+        raise ValueError("Unexpected keybed control order")
+    neutral = dict.fromkeys(controls[31:36], 0.0)
+    for preset, archived in (
+        (recital, "stage-20261225"),
+        (player, "keys-20261225"),
+    ):
+        x = render(preset, phrase(127), edit=neutral)
+        y = render(names.index(archived), phrase(127))
+        np.testing.assert_allclose(x, y, rtol=0, atol=2e-6)
+    voicing_checks(render, recital)
     if args.previous:
         old = json.loads(args.previous.read_bytes())
         ids = [c["id"] for c in old["controls"]]
-        if len(ids) != 27 or ids != [c["id"] for c in data["controls"][:27]]:
-            raise ValueError("Expected the original 27 control slots in order")
+        if len(ids) not in (27, 31, 34) or ids != controls[: len(ids)]:
+            raise ValueError("Expected the original 27, 31 or 34 control slots in order")
         if data["instrumentId"] != old["instrumentId"]:
             raise ValueError("Instrument ID changed")
-        for old_id, new_id in (("0", "resonance"), ("classic", "classic")):
-            before = [p["id"] for p in old["presets"]].index(old_id)
+        archived = (
+            {"0": "resonance"}
+            if len(ids) == 27
+            else (
+                {"0": "stage-20261225", "pianist": "keys-20261225"}
+                if len(ids) == 31
+                else {"0": "0", "pianist": "pianist"}
+            )
+        )
+        for before, preset in enumerate(old["presets"]):
+            new_id = archived.get(preset["id"], preset["id"])
+            values = data["presets"][names.index(new_id)]["values"]
+            if not preset["values"].items() <= values.items():
+                raise ValueError(f"Changed legacy settings for {new_id}")
+            if preset["id"] not in (*archived, "classic") and not args.full:
+                continue
             for rate in (44100, 48000, 96000):
                 a = render(before, phrase(127), rate, bank=args.previous)
-                b = render(names.index(new_id), phrase(127), rate)
+                # Character presets 1..7 use the 31-slot voicing. Recreating
+                # older states requires neutral values for all subsequent slots.
+                overrides = dict.fromkeys(controls[len(ids):], 0.0)
+                b = render(names.index(new_id), phrase(127), rate, edit=overrides)
                 np.testing.assert_allclose(a, b, rtol=0, atol=2e-6)
             print("Legacy preset passed", new_id)
 
@@ -159,7 +255,7 @@ if __name__ == "__main__":
     parser.add_argument("bank", type=Path)
     parser.add_argument("--vst", type=Path, default=VST)
     parser.add_argument("--host", type=Path, default=HOST)
-    parser.add_argument("--previous", type=Path, help="2026-12-13 D274.kotone")
+    parser.add_argument("--previous", type=Path, help="27-, 31- or 34-control D274.kotone")
     parser.add_argument(
         "--full", action="store_true", help="all 88 keys and 127 velocities"
     )

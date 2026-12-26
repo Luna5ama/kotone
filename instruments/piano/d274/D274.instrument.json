@@ -374,6 +374,66 @@
       "unit": "",
       "curve": "linear",
       "automatable": true
+    },
+    {
+      "id": "edge",
+      "name": "Hammer edge",
+      "description": "加强琴槌落下时弦的短波辐射，同时收住过尖的高频。主要影响中高音的前 50 毫秒，下一次触键生效。",
+      "type": "knob",
+      "min": 0,
+      "max": 1.5,
+      "default": 1.0,
+      "unit": "",
+      "curve": "linear",
+      "automatable": true
+    },
+    {
+      "id": "bloom",
+      "name": "String bloom",
+      "description": "调整泛音从起振到延续的强弱、开放弦共鸣和中音制音。抬起制音器时也会改变弦间的传递。",
+      "type": "knob",
+      "min": 0,
+      "max": 1.5,
+      "default": 1.0,
+      "unit": "",
+      "curve": "linear",
+      "automatable": true
+    },
+    {
+      "id": "cushion",
+      "name": "Bass felt",
+      "description": "柔化低音缠弦和回键，改变制音毡接触时的泛音分布及纵向振动。下一次触键生效。",
+      "type": "knob",
+      "min": 0,
+      "max": 1.5,
+      "default": 1.0,
+      "unit": "",
+      "curve": "linear",
+      "automatable": true
+    },
+    {
+      "id": "keybed",
+      "name": "Keybed",
+      "description": "控制键床与琴架受到的冲击，以及短波在接触面的传递。设为零可还原加入键床前的音色。下一次触键生效。",
+      "type": "knob",
+      "min": 0,
+      "max": 1.5,
+      "default": 1.0,
+      "unit": "",
+      "curve": "linear",
+      "automatable": true
+    },
+    {
+      "id": "attack",
+      "name": "Attack profile",
+      "description": "配合 Keybed 调整落槌。0 为单独受力，1 加入琴弦对琴架的持续驱动，2 和 3 逐步加快起音。下一次触键生效。",
+      "type": "knob",
+      "min": 0,
+      "max": 3.0,
+      "default": 2.0,
+      "unit": "",
+      "curve": "linear",
+      "automatable": true
     }
   ],
   "defaultPreset": "0",
@@ -413,7 +473,12 @@
         "voicing": 1.0,
         "seat": 0.0,
         "field": 1.0,
-        "axial": 1.0
+        "axial": 1.0,
+        "edge": 1.0,
+        "bloom": 1.0,
+        "cushion": 1.0,
+        "keybed": 1.0,
+        "attack": 2.0
       }
     },
     {
@@ -451,7 +516,12 @@
         "voicing": 1.0,
         "seat": 0.0,
         "field": 1.0,
-        "axial": 1.0
+        "axial": 1.0,
+        "edge": 0.0,
+        "bloom": 0.0,
+        "cushion": 0.0,
+        "keybed": 0.0,
+        "attack": 0.0
       }
     },
     {
@@ -489,7 +559,12 @@
         "voicing": 1.0,
         "seat": 0.0,
         "field": 1.0,
-        "axial": 1.0
+        "axial": 1.0,
+        "edge": 0.0,
+        "bloom": 0.0,
+        "cushion": 0.0,
+        "keybed": 0.0,
+        "attack": 0.0
       }
     },
     {
@@ -527,7 +602,12 @@
         "voicing": 1.0,
         "seat": 0.0,
         "field": 1.0,
-        "axial": 1.0
+        "axial": 1.0,
+        "edge": 0.0,
+        "bloom": 0.0,
+        "cushion": 0.0,
+        "keybed": 0.0,
+        "attack": 0.0
       }
     },
     {
@@ -565,7 +645,12 @@
         "voicing": 1.0,
         "seat": 0.0,
         "field": 1.0,
-        "axial": 1.0
+        "axial": 1.0,
+        "edge": 0.0,
+        "bloom": 0.0,
+        "cushion": 0.0,
+        "keybed": 0.0,
+        "attack": 0.0
       }
     },
     {
@@ -603,7 +688,12 @@
         "voicing": 1.0,
         "seat": 0.0,
         "field": 1.0,
-        "axial": 1.0
+        "axial": 1.0,
+        "edge": 0.0,
+        "bloom": 0.0,
+        "cushion": 0.0,
+        "keybed": 0.0,
+        "attack": 0.0
       }
     },
     {
@@ -641,7 +731,12 @@
         "voicing": 1.0,
         "seat": 0.0,
         "field": 1.0,
-        "axial": 1.0
+        "axial": 1.0,
+        "edge": 0.0,
+        "bloom": 0.0,
+        "cushion": 0.0,
+        "keybed": 0.0,
+        "attack": 0.0
       }
     },
     {
@@ -679,7 +774,12 @@
         "voicing": 1.0,
         "seat": 0.0,
         "field": 1.0,
-        "axial": 1.0
+        "axial": 1.0,
+        "edge": 0.0,
+        "bloom": 0.0,
+        "cushion": 0.0,
+        "keybed": 0.0,
+        "attack": 0.0
       }
     },
     {
@@ -717,7 +817,12 @@
         "voicing": 0,
         "seat": 0,
         "field": 0,
-        "axial": 0
+        "axial": 0,
+        "edge": 0.0,
+        "bloom": 0.0,
+        "cushion": 0.0,
+        "keybed": 0.0,
+        "attack": 0.0
       }
     },
     {
@@ -755,7 +860,12 @@
         "voicing": 0,
         "seat": 0,
         "field": 0,
-        "axial": 0
+        "axial": 0,
+        "edge": 0.0,
+        "bloom": 0.0,
+        "cushion": 0.0,
+        "keybed": 0.0,
+        "attack": 0.0
       }
     },
     {
@@ -793,7 +903,98 @@
         "voicing": 1.0,
         "seat": 1.0,
         "field": 1.0,
-        "axial": 1.0
+        "axial": 1.0,
+        "edge": 0.84,
+        "bloom": 0.91,
+        "cushion": 1.0,
+        "keybed": 1.0,
+        "attack": 2.0
+      }
+    },
+    {
+      "id": "stage-20261225",
+      "name": "Recital · 2026-12-25",
+      "structure": "resonance_d274",
+      "values": {
+        "felt": 1.0,
+        "stretch": 1.0,
+        "decay": 1,
+        "unison": 1.0,
+        "board": 0.315,
+        "pedal": 0,
+        "width": 0.914,
+        "release": 1.16,
+        "touch": 1,
+        "trim": 1.86,
+        "action": 0.85,
+        "catch": 43,
+        "travel": 1,
+        "resonance": 0.36,
+        "soft": 0,
+        "half": 0,
+        "plate": 1.04,
+        "duplex": 1.0,
+        "bass": -2.35,
+        "rt": 1.29,
+        "return": 0.77,
+        "focus": 2.55,
+        "knock": 1.235,
+        "core": 2.24,
+        "case": 1.24,
+        "lid": 0.43,
+        "memory": 0.94,
+        "voicing": 1.0,
+        "seat": 0.0,
+        "field": 1.0,
+        "axial": 1.0,
+        "edge": 0.0,
+        "bloom": 0.0,
+        "cushion": 0.0,
+        "keybed": 0.0,
+        "attack": 0.0
+      }
+    },
+    {
+      "id": "keys-20261225",
+      "name": "At the keys · 2026-12-25",
+      "structure": "resonance_d274",
+      "values": {
+        "felt": 1.0,
+        "stretch": 1.0,
+        "decay": 1,
+        "unison": 1.0,
+        "board": 0.28,
+        "pedal": 0,
+        "width": 0.945,
+        "release": 1.16,
+        "touch": 1,
+        "trim": 1.86,
+        "action": 0.78,
+        "catch": 43,
+        "travel": 1,
+        "resonance": 0.36,
+        "soft": 0,
+        "half": 0.46,
+        "plate": 1.04,
+        "duplex": 1.0,
+        "bass": -2.35,
+        "rt": 1.22,
+        "return": 0.77,
+        "focus": 2.35,
+        "knock": 1.1,
+        "core": 2.24,
+        "case": 1.24,
+        "lid": 0.25,
+        "memory": 0.94,
+        "voicing": 1.0,
+        "seat": 1.0,
+        "field": 1.0,
+        "axial": 1.0,
+        "edge": 0.0,
+        "bloom": 0.0,
+        "cushion": 0.0,
+        "keybed": 0.0,
+        "attack": 0.0
       }
     }
   ],

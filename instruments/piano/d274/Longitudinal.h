@@ -9,7 +9,8 @@ struct Longitudinal {
   int end;
 
   void start(int key, float rate, float speed, float scale, float pitch,
-             float stiffness, float decay, float sigma, int offset) {
+             float stiffness, float decay, float sigma, int offset,
+             float cushion) {
     end = 0;
     if (key > 56 || scale <= 0 || speed < .024f ||
         !axial[key - 21][offset].order)
@@ -41,6 +42,11 @@ struct Longitudinal {
       float contact = .52f + .48f * expf(-.5f * w * w);
       float amp = scale * m.gain * powf(incident, m.touch) /
                   fmaxf(.32f, contact * contact);
+      if (cushion > 0.f) {
+        float f = fa + fb;
+        float profile = f * f / (f * f + 1340.f * 1340.f);
+        amp *= expf(-.115129255f * cushion * (.46f + 1.84f * profile));
+      }
       float phase = .47f * m.order + .207f * key;
       float pan = .18f * sinf(.245f * m.order + .115f * key);
       float spread = .32f * sinf(.93f * m.order);
@@ -54,7 +60,7 @@ struct Longitudinal {
   }
 
   void add(int first, int frames, int age, int contacts, const float *force,
-           Modes *left, Modes *right) {
+           Modes *left, Modes *right, const float *absorption, float felt) {
     if (age >= end)
       return;
     int i = first;
@@ -81,6 +87,21 @@ struct Longitudinal {
         y2 = x2 * s2 + y2 * c2;
         x2 = b;
       }
+    }
+    if (absorption) {
+      // The geometric term is a product of two transverse amplitudes.
+      // The common envelope already supplies one factor. Apply the
+      // extra contact loss to the product itself so that lifting the
+      // damper cannot restore energy already spent in the felt.
+      for (; i < frames && age < end; ++age, ++i) {
+        left[i] += x1 * l + y1 * ql;
+        right[i] += x1 * r + y1 * qr;
+        float loss = 1.f - absorption[i] * felt;
+        Modes a = x1 * c1 - y1 * s1;
+        y1 = (y1 * c1 + x1 * s1) * loss;
+        x1 = a * loss;
+      }
+      return;
     }
     for (; i < frames && age < end; ++age, ++i) {
       left[i] += x1 * l + y1 * ql;
