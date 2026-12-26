@@ -231,10 +231,21 @@ def check(args, folder):
 
     data = json.loads(args.bank.read_bytes())
     names = [p["id"] for p in data["presets"]]
-    recital, player = names.index("0"), names.index("pianist")
-    if data["defaultPreset"] != "0":
-        raise ValueError("Recital is no longer the default")
-    for program in (recital, player):
+    if names != ["studio", "0", "pianist"] or data["defaultPreset"] != "studio":
+        raise ValueError("Expected Studio, Recital and At the keys, in that order")
+    studio, recital, player = range(len(names))
+    retired = json.loads(Path(__file__).with_name("retired-presets.json").read_bytes())
+    programs = data["presets"] + retired
+    recall = {p["id"]: p["values"] for p in programs}
+    if len(recall) != len(programs) or len(retired) != 11:
+        raise ValueError("Missing or duplicate D274 settings")
+    if list(data["modules"]) != ["resonance_d274"] or any(
+        p["structure"] != "resonance_d274" for p in programs
+    ):
+        raise ValueError("D274 presets must use the same instrument")
+    if {c["id"]: c["default"] for c in data["controls"]} != recall["studio"]:
+        raise ValueError("Panel defaults do not match Studio")
+    for program in (studio, recital, player):
         for rate in (44100, 48000, 96000):
             attack_checks(render, program, rate, args.full)
 
@@ -245,8 +256,9 @@ def check(args, folder):
     levels = [tail(player, v) for v in (0, 52, 70, 127)]
     if not np.all(np.diff(levels) > 0):
         raise ValueError(f"Pedal depth out of order at the keys {levels}")
-    if tail(recital, 64) - tail(recital, 63) < 6:
-        raise ValueError("Recital did not sustain at CC64 value 64")
+    for program in (studio, recital):
+        if tail(program, 64) - tail(program, 63) < 6:
+            raise ValueError(f"Preset {program} did not sustain at CC64 value 64")
     print("Continuous pedal tail (dBFS)", np.round(levels, 2))
     # The first fractional lift should not clear the felt's contact history.
     # CC64 at 34 and 35 straddles the lower edge of Half pedal = 0.46.
@@ -268,27 +280,33 @@ def check(args, folder):
         raise ValueError("Unexpected D274 control order")
     if controls[34:36] != ["keybed", "attack"]:
         raise ValueError("Unexpected keybed control order")
-    if controls[36:37] != ["forte"]:
+    if controls[36:] != ["forte"]:
         raise ValueError("Unexpected forte control order")
     for i, preset in enumerate(data["presets"]):
-        expected = 65 if i in (recital, player) else 0
-        if preset["values"]["forte"] != expected:
-            raise ValueError(f"Unexpected forte setting for {preset['name']}")
+        if not {"keybed": 1, "attack": 2, "forte": 65}.items() <= preset["values"].items():
+            raise ValueError(f"Unexpected hammer settings for {preset['name']}")
+        # The program selector must do only what setting the controls does.
+        if i != studio:
+            np.testing.assert_array_equal(
+                render(i, phrase(127)), render(studio, phrase(127), edit=preset["values"])
+            )
+        forte_checks(render, i)
+    if any(p["values"]["forte"] != 0 for p in retired):
+        raise ValueError("Retired settings must retain their original attacks")
     neutral = dict.fromkeys(controls[31:37], 0.0)
     for preset, archived in (
         (recital, "stage-20261225"),
         (player, "keys-20261225"),
     ):
         x = render(preset, phrase(127), edit=neutral)
-        y = render(names.index(archived), phrase(127))
+        y = render(studio, phrase(127), edit=recall[archived])
         np.testing.assert_allclose(x, y, rtol=0, atol=2e-6)
-        forte_checks(render, preset)
     voicing_checks(render, recital)
     if args.previous:
         old = json.loads(args.previous.read_bytes())
         ids = [c["id"] for c in old["controls"]]
-        if len(ids) not in (27, 31, 34, 36) or ids != controls[: len(ids)]:
-            raise ValueError("Expected the original 27, 31, 34 or 36 controls in order")
+        if len(ids) not in (27, 31, 34, 36, 37) or ids != controls[: len(ids)]:
+            raise ValueError("Unexpected legacy D274 control order")
         if data["instrumentId"] != old["instrumentId"]:
             raise ValueError("Instrument ID changed")
         archived = (
@@ -302,7 +320,7 @@ def check(args, folder):
         )
         for before, preset in enumerate(old["presets"]):
             new_id = archived.get(preset["id"], preset["id"])
-            values = data["presets"][names.index(new_id)]["values"]
+            values = recall[new_id]
             if not preset["values"].items() <= values.items():
                 raise ValueError(f"Changed legacy settings for {new_id}")
             if preset["id"] not in (*archived, "classic") and not args.full:
@@ -312,7 +330,7 @@ def check(args, folder):
                 # Character presets 1..7 use the 31-slot voicing. Recreating
                 # older states requires neutral values for all subsequent slots.
                 overrides = dict.fromkeys(controls[len(ids):], 0.0)
-                b = render(names.index(new_id), phrase(127), rate, edit=overrides)
+                b = render(studio, phrase(127), rate, edit=values | overrides)
                 np.testing.assert_allclose(a, b, rtol=0, atol=2e-6)
             print("Legacy preset passed", new_id)
 
@@ -323,7 +341,7 @@ if __name__ == "__main__":
     parser.add_argument("--vst", type=Path, default=VST)
     parser.add_argument("--host", type=Path, default=HOST)
     parser.add_argument(
-        "--previous", type=Path, help="27-, 31-, 34- or 36-control D274.kotone"
+        "--previous", type=Path, help="27-, 31-, 34-, 36- or 37-control D274.kotone"
     )
     parser.add_argument(
         "--full", action="store_true", help="all 88 keys and 127 velocities"

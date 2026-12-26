@@ -292,6 +292,11 @@ def calibrate(data):
     name, key, unit, target = LEVELS[data["instrumentId"]]
     control = next(c for c in data["controls"] if c["id"] == key)
     default = next(p for p in data["presets"] if p["id"] == data["defaultPreset"])
+    # Studio uses the measured levels in this bank. Running the legacy
+    # voicing pass would replace its settings and append Classic again.
+    studio_grand = name == "D274" and default["id"] == "studio"
+    if studio_grand:
+        target = 2.12
     classic = next((p for p in data["presets"] if p["id"] == "classic"), default)
     old = classic["values"][key]
     if control.get("unit", "") != unit or (unit != "dB" and old <= 0):
@@ -304,7 +309,10 @@ def calibrate(data):
             raise ValueError(f"Output out of range in {name} preset {preset['id']}")
         preset["values"][key] = round(shifted, 5)
     control["default"] = target
-    if name in STUDIO:
+    if studio_grand:
+        for c in data["controls"]:
+            c["default"] = default["values"][c["id"]]
+    elif name in STUDIO:
         voice(data, name)
     return name
 

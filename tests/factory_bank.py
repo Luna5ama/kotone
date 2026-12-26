@@ -27,6 +27,13 @@ def check(path, folder):
             assert c["min"] <= values[c["id"]] <= c["max"], (name, c["id"])
     if key in LEGACY:
         assert data["formatVersion"] == 1 and default[gain] == level
+    elif name == "D274" and data["defaultPreset"] == "studio":
+        assert data["formatVersion"] == 2 and list(bank) == ["studio", "0", "pianist"]
+        assert default[gain] == 2.12
+        assert bank["0"].items() >= STUDIO[name].items()
+        assert list(data["modules"]) == ["resonance_d274"]
+        assert all(p["structure"] == "resonance_d274" for p in data["presets"])
+        assert all(v["forte"] == 65 and v["attack"] == 2 for v in bank.values())
     else:
         assert data["formatVersion"] == 2 and bank["classic"][gain] == level
         studio = STUDIO[name]
