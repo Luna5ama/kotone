@@ -434,6 +434,18 @@
       "unit": "",
       "curve": "linear",
       "automatable": true
+    },
+    {
+      "id": "forte",
+      "name": "Forte softness",
+      "description": "强奏柔和度。越往右，重弹时的槌声和高次泛音越柔和。默认触键曲线下，力度 68 及以下保持原声。0% 还原旧版，下次按键生效。",
+      "type": "knob",
+      "min": 0,
+      "max": 100,
+      "default": 65,
+      "unit": "%",
+      "curve": "linear",
+      "automatable": true
     }
   ],
   "defaultPreset": "0",
@@ -478,7 +490,8 @@
         "bloom": 1.0,
         "cushion": 1.0,
         "keybed": 1.0,
-        "attack": 2.0
+        "attack": 2.0,
+        "forte": 65
       }
     },
     {
@@ -521,7 +534,8 @@
         "bloom": 0.0,
         "cushion": 0.0,
         "keybed": 0.0,
-        "attack": 0.0
+        "attack": 0.0,
+        "forte": 0
       }
     },
     {
@@ -564,7 +578,8 @@
         "bloom": 0.0,
         "cushion": 0.0,
         "keybed": 0.0,
-        "attack": 0.0
+        "attack": 0.0,
+        "forte": 0
       }
     },
     {
@@ -607,7 +622,8 @@
         "bloom": 0.0,
         "cushion": 0.0,
         "keybed": 0.0,
-        "attack": 0.0
+        "attack": 0.0,
+        "forte": 0
       }
     },
     {
@@ -650,7 +666,8 @@
         "bloom": 0.0,
         "cushion": 0.0,
         "keybed": 0.0,
-        "attack": 0.0
+        "attack": 0.0,
+        "forte": 0
       }
     },
     {
@@ -693,7 +710,8 @@
         "bloom": 0.0,
         "cushion": 0.0,
         "keybed": 0.0,
-        "attack": 0.0
+        "attack": 0.0,
+        "forte": 0
       }
     },
     {
@@ -736,7 +754,8 @@
         "bloom": 0.0,
         "cushion": 0.0,
         "keybed": 0.0,
-        "attack": 0.0
+        "attack": 0.0,
+        "forte": 0
       }
     },
     {
@@ -779,7 +798,8 @@
         "bloom": 0.0,
         "cushion": 0.0,
         "keybed": 0.0,
-        "attack": 0.0
+        "attack": 0.0,
+        "forte": 0
       }
     },
     {
@@ -822,7 +842,8 @@
         "bloom": 0.0,
         "cushion": 0.0,
         "keybed": 0.0,
-        "attack": 0.0
+        "attack": 0.0,
+        "forte": 0
       }
     },
     {
@@ -865,7 +886,8 @@
         "bloom": 0.0,
         "cushion": 0.0,
         "keybed": 0.0,
-        "attack": 0.0
+        "attack": 0.0,
+        "forte": 0
       }
     },
     {
@@ -908,7 +930,8 @@
         "bloom": 0.91,
         "cushion": 1.0,
         "keybed": 1.0,
-        "attack": 2.0
+        "attack": 2.0,
+        "forte": 65
       }
     },
     {
@@ -951,7 +974,8 @@
         "bloom": 0.0,
         "cushion": 0.0,
         "keybed": 0.0,
-        "attack": 0.0
+        "attack": 0.0,
+        "forte": 0
       }
     },
     {
@@ -994,7 +1018,8 @@
         "bloom": 0.0,
         "cushion": 0.0,
         "keybed": 0.0,
-        "attack": 0.0
+        "attack": 0.0,
+        "forte": 0
       }
     }
   ],

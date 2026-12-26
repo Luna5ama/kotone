@@ -19,12 +19,12 @@ using Vec = float __attribute__((ext_vector_type(4)));
 using Modes = float __attribute__((ext_vector_type(Lanes)));
 struct Group {
   Modes x, y, c, s, l, ql, r, qr, drive, pickup, front, feltLoss, contactLoss,
-      edge, partner;
+      edge, partner, relief;
   int expires;
 };
 // Keep slots 0..30 stable. Hammer edge, String bloom and Bass felt
-// occupy 31..33. Keybed and Attack profile use 34..35. With the new
-// controls at zero a previously saved instrument keeps its projection.
+// occupy 31..33. Keybed and Attack profile use 34..35. Forte softness
+// is appended at 36. Each addition has a neutral setting at zero.
 #include "Longitudinal.h"
 #include "Projection.h"
 #include "Regulation.h"
@@ -48,6 +48,7 @@ struct Voice {
   Modes cabinetDrive;
   float lead, leadStep, punch, punchLoss, skinSigma;
   float wave, waveStep, waveEnd;
+  float feltLoad, feltStep;
   float prompt, promptLoss, toLate;
   int promptEnd;
   float registerDrive, registerTilt, sustain, sustainWeight;
@@ -478,9 +479,12 @@ static inline float woundFilter(float f, float shallow) {
   float end = clamp((7600.f - f) / 2200.f, 0, 1);
   return 1.f - shallow * t * t * (3.f - 2.f * t) * end;
 }
+
+#include "Forte.h"
+
 static void excite(Action &a, Voice &v, int key, int hi, float t, float vol,
                    float rate, float focus, float seat, float shallow,
-                   float surfaceDrive, float clarity) {
+                   float surfaceDrive, float clarity, const Forte &forte) {
   if (!a.delay) {
     a.rng = UInt4{98123, 2288101, 15944867, 437133};
     a.slow = expf(-7.4f / rate);
@@ -563,6 +567,11 @@ static void excite(Action &a, Voice &v, int key, int hi, float t, float vol,
       float moved = .66f * fraction * slow * slow;
       slow *= sqrtf(1.f - fraction);
       fast = sqrtf(fast * fast + moved / (boardHz[i] < 400 ? .65f : 1.f));
+    }
+    if (forte.depth > 0.f) {
+      float surface = forte.surface(boardHz[i]);
+      slow *= surface;
+      fast *= surface;
     }
     v.bodyDrive[i / 4][j] = .66f * slow * slow;
     f.slow[j] += v.bodyDrive[i / 4][j] * (1 - upper);
@@ -721,6 +730,7 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   float hardness = p[0] * (1 - .32f * soft) * (1.f + .134f * memory);
   vel = powf(clamp(vel, .0001f, 1), p[8]) * (1 - .145f * soft);
   float speed = 127 * vel;
+  const auto forte = Forte::at(speed, hz, p[36], key);
   int hi = 1;
   while (hi < Levels - 1 && layers[hi] < speed)
     ++hi;
@@ -784,7 +794,7 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   float surfaceDrive = 2.48f * loaded * loaded * midrange * p[27] *
                        (1.f - .6f * soft) * clamp(hardness, .6f, 1.35f);
   excite(s.action, v, key, hi, t, volume * (1 - .19f * soft), rate, focus,
-         p[28], shallow, surfaceDrive, p[32]);
+         p[28], shallow, surfaceDrive, p[32], forte);
   float travel = .00129f + .00098f * (1 - vel) + .00022f * relative;
   travel += .00035f * clamp((48 - key) * .044f, 0, 1);
   travel += .00061f * clamp((key - 39) / 26.f, 0, 1);
@@ -812,7 +822,12 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   v.rimRise = p[28] * position.slow;
   v.rimLevel = 1.f + v.rimRise * .55f;
   v.rimStep = expf(-6.65f / rate);
-  const Attack profile = Attack::at(p[35]);
+  Attack profile = Attack::at(p[35]);
+  // Keep the low rail load and string feedback. Only spread the
+  // first pressure front and reduce its extra rise at high speeds.
+  profile.width *= 1.f + .34f * forte.depth;
+  profile.speed *= 1.f - .61f * forte.depth;
+  profile.push *= 1.f - .45f * forte.depth;
   float pressureRise = fminf(1.25f, p[34]) * clamp((key - 29.f) / 17.f, 0, 1) *
                        clamp((105.f - key) / 17.f, 0, 1);
   pressureRise *= (.64f + .49f * vel) * (1 - .29f * soft);
@@ -830,7 +845,7 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   float tenorEdge = clamp((key - 42.f) / 15.f, 0, 1);
   float firm = clamp(.54f + .47f * vel + .3f * (hardness - 1.f), .39f, 1.21f);
   float point = p[31] * (.19f + .81f * tenorEdge) * firm * (1.f - .34f * soft);
-  v.wave = point * (.085f + .915f * trebleCap);
+  v.wave = point * (.085f + .915f * trebleCap) * (1.f - .38f * forte.depth);
   // The front of the compressed felt spans a finite length. Even a
   // hard blow averages the very short transverse waves under this
   // footprint, beyond the band projected by the initial bridge motion.
@@ -839,6 +854,10 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   float footprint = p[31] * contactWidth * (.12f + .175f * loaded);
   v.waveStep = expf(-1.f / (rate * (.0124f + .0058f * (1.f - vel))));
   v.waveEnd = 1.f / (.012f * rate);
+  // The felt reaction and the slower path through the bridge carry the
+  // same string phase. The force spread sets their handover time.
+  v.feltLoad = 1.f;
+  v.feltStep = expf(-1.f / (rate * (.0075f + 5.f * sigma)));
   const float *levels = strikeLog[key - 21];
   float reference =
       expf(levels[hi - 1] + t * (levels[hi] - levels[hi - 1])) * volume;
@@ -904,6 +923,8 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
     float softEdge =
         light * light * (3.f - 2.f * light) * clamp((80.f - key) / 16.f, 0, 1);
     brightness *= 1.f - fminf(1.f, voiceAmount) * .76f * shortWave * softEdge;
+    if (forte.depth > 0.f)
+      brightness *= forte.excitation(f);
     v.shockInput[z] =
         transient * coupling(z + 8) * polarity * (z >= 3 ? brightness : 1.f);
   }
@@ -997,7 +1018,9 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   v.seatDepth = p[32] * seated * (1.003f - .127f * vel);
   v.seatStep = 1.f - expf(-1.f / (.029f * p[7] * rate));
   for (int bank = 0; bank < 2; ++bank)
-    v.axial[bank].start(key, rate, vel, 1.65f * reference * p[30] / v.gain,
+    v.axial[bank].start(key, rate, vel,
+                        1.65f * reference * p[30] / v.gain *
+                            (1.f - .33f * forte.depth),
                         tensionRatio, p[1], p[2], sigma, bank * Lanes, cushion);
   // The radiation coefficients use the analytic string coordinates at
   // six milliseconds. Move that phase origin to the centre of pressure.
@@ -1007,8 +1030,8 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
     moment += sample * v.force[sample];
   }
   int natural = int(rate * (travel + coeff(6)) - v.contacts / 2);
-  v.bed.strike(key, rate, vel, sigma, hardness, reference * knock,
-               moment / impulse, soft, p[34], profile);
+  v.bed.strike(key, rate, vel, sigma, hardness * (1.f - .24f * forte.depth),
+               reference * knock, moment / impulse, soft, p[34], profile);
   float dTime = (natural + moment / impulse) / rate - .006f;
   // Low register overtones share the bass bridge. Return some of the
   // lower soundboard radiation without boosting subsonic resonances.
@@ -1059,6 +1082,9 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
       amp *= 1.f + scale * p[28] * (shadow(f) - 1.f);
     }
     amp *= woundFilter(f, shallow);
+    float relief = 0.f;
+    if (forte.depth > 0.f)
+      amp *= forte.drive(m, f, relief);
     if (m.order > 0 && footprint > 0.f) {
       float ratio = f / 4760.f;
       float square = ratio * ratio;
@@ -1124,6 +1150,8 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
         articulation * (.027f + .565f * reach) * (1 - .58f * treble);
     // Keep the higher partials of a soft attack behind the hammer.
     g.front[lane] *= 1.f - voiceAmount * light * reach * .64f;
+    g.relief[lane] = relief;
+    g.front[lane] *= 1.f - .55f * forte.depth * reach;
     frontRadiation(g, lane, m, key, f, point, trebleCap);
     g.pickup[lane] = (m.pickup > 0 && g.drive[lane] > 1.e-13f)
                          ? m.pickup / g.drive[lane]
@@ -1166,6 +1194,7 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   while (count % Lanes) {
     auto &g = v.groups[count / Lanes];
     int j = count % Lanes;
+    g.relief[j] = 0.f;
     g.partner[j] = g.edge[j] = g.contactLoss[j] = g.feltLoss[j] = g.front[j] =
         g.pickup[j] = g.drive[j] = g.x[j] = g.y[j] = g.c[j] = g.s[j] = g.l[j] =
             g.r[j] = g.ql[j] = g.qr[j] = 0;
@@ -1451,7 +1480,7 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
   const int ageAtStart = v.age;
   float returning[Block];
   int stop = start;
-  float leading[Block], wave[Block];
+  float leading[Block], wave[Block], feltLoad[Block];
   int leadEnd = start + v.frontEnd - v.age;
   if (leadEnd > frames)
     leadEnd = frames;
@@ -1462,6 +1491,11 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
     leading[i] = v.lead / fmaxf(1.e-7f, bodyRise) - 1;
     float fade = fminf(1.f, (v.frontEnd - v.age - (i - start)) * v.waveEnd);
     wave[i] = v.wave * v.lead * fade * fade * (3.f - 2.f * fade);
+    // Difference of two decaying pressure paths. The zero initial
+    // slope keeps the contact centred. End smoothly with the first wave.
+    feltLoad[i] = v.feltLoad * (2.f - v.feltLoad) *
+                  (fade * fade * (3.f - 2.f * fade));
+    v.feltLoad *= v.feltStep;
     v.wave *= v.waveStep;
   }
   for (int j = 0; j < v.count; j++) {
@@ -1474,7 +1508,7 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
     for (; i < end && v.age + i - start < v.contacts; i++) {
       x += m.drive * v.force[v.age + i - start];
       Modes u = (1.f + m.front * leading[i] + m.edge * wave[i]) *
-                (1.f + m.partner * prompt[i]);
+                (1.f + m.partner * prompt[i]) * (1.f - m.relief * feltLoad[i]);
       L[i] += (x * m.l + y * m.ql) * u;
       R[i] += (x * m.r + y * m.qr) * u;
       Modes nx = x * m.c - y * m.s;
@@ -1483,7 +1517,7 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
     }
     for (; i < end && i < leadEnd; ++i) {
       Modes u = (1.f + m.front * leading[i] + m.edge * wave[i]) *
-                (1.f + m.partner * prompt[i]);
+                (1.f + m.partner * prompt[i]) * (1.f - m.relief * feltLoad[i]);
       L[i] += (x * m.l + y * m.ql) * u;
       R[i] += (x * m.r + y * m.qr) * u;
       Modes nx = x * m.c - y * m.s;

@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -148,6 +149,65 @@ def voicing_checks(render, program):
         raise ValueError("Insufficient upper partial loss under the bass damper")
 
 
+def forte_checks(render, program):
+    """Isolate the strike. Compare colour relative to the body, not peak gain."""
+    rate = 48000
+    frames = rate // 4
+    keys = (35, 47, 54, 61, 66, 81, 99)
+    velocities = (40, 68, 98, 121, 127)
+    events = [
+        Message("note_on", note=k, velocity=v, time=i * frames / rate)
+        for i, (k, v) in enumerate(product(keys, velocities))
+    ]
+
+    def strikes(amount):
+        y = render(
+            program,
+            (events, len(events) * frames / rate),
+            rate,
+            block=480,
+            reset=frames,
+            edit={"forte": amount},
+        )
+        return y.reshape(2, len(keys), len(velocities), frames).astype(float)
+
+    original, middle, soft = (strikes(amount) for amount in (0, 50, 100))
+    for x in (middle, soft):
+        np.testing.assert_array_equal(x[:, :, :2], original[:, :, :2])
+
+    def upper(x, level, start, end):
+        # The band is well above the fundamentals of these five keys.
+        y = x[:, :5, -2:, start:end]
+        power = abs(np.fft.rfft(y * np.hanning(y.shape[-1]))) ** 2
+        f = np.fft.rfftfreq(y.shape[-1], 1 / rate)
+        high = power[..., (f >= 2300) & (f < 6000)].sum(axis=(0, -1))
+        return 10 * np.log10(high / level[:5, -2:])
+
+    levels, attacks, held = [], [], []
+    for x in (original, middle, soft):
+        body = x[..., 960:8640]  # 20–180 ms
+        level = np.mean(body**2, axis=(0, -1))
+        if not np.all(np.diff(level, axis=1) > 0):
+            raise ValueError("Forte softness reversed the dynamic response")
+        levels.append(10 * np.log10(level))
+        attacks.append(upper(x, level, 0, 960))
+        held.append(upper(x, level, 3840, 8640))
+    change = np.median(np.diff(attacks, axis=0), axis=(1, 2))
+    if not np.all(change < -1.0):
+        raise ValueError(f"Missing high-velocity colour change {change}")
+    # A static treble cut could pass the attack test and dull the entire note.
+    ring = np.median(held[2] - held[0])
+    if ring < -3 or ring - np.median(attacks[2] - attacks[0]) < 2:
+        raise ValueError(f"Lost sustained harmonics at full softness ({ring:.2f} dB)")
+    if np.max(np.abs(levels[2][:, -2:] - levels[0][:, -2:])) > 2:
+        raise ValueError("Forte softness attenuated too much of the note")
+    print(
+        "Forte softness, attack steps and held change (dB)",
+        np.round(change, 2),
+        round(ring, 2),
+    )
+
+
 def check(args, folder):
     states = {}
 
@@ -208,7 +268,13 @@ def check(args, folder):
         raise ValueError("Unexpected D274 control order")
     if controls[34:36] != ["keybed", "attack"]:
         raise ValueError("Unexpected keybed control order")
-    neutral = dict.fromkeys(controls[31:36], 0.0)
+    if controls[36:37] != ["forte"]:
+        raise ValueError("Unexpected forte control order")
+    for i, preset in enumerate(data["presets"]):
+        expected = 65 if i in (recital, player) else 0
+        if preset["values"]["forte"] != expected:
+            raise ValueError(f"Unexpected forte setting for {preset['name']}")
+    neutral = dict.fromkeys(controls[31:37], 0.0)
     for preset, archived in (
         (recital, "stage-20261225"),
         (player, "keys-20261225"),
@@ -216,12 +282,13 @@ def check(args, folder):
         x = render(preset, phrase(127), edit=neutral)
         y = render(names.index(archived), phrase(127))
         np.testing.assert_allclose(x, y, rtol=0, atol=2e-6)
+        forte_checks(render, preset)
     voicing_checks(render, recital)
     if args.previous:
         old = json.loads(args.previous.read_bytes())
         ids = [c["id"] for c in old["controls"]]
-        if len(ids) not in (27, 31, 34) or ids != controls[: len(ids)]:
-            raise ValueError("Expected the original 27, 31 or 34 control slots in order")
+        if len(ids) not in (27, 31, 34, 36) or ids != controls[: len(ids)]:
+            raise ValueError("Expected the original 27, 31, 34 or 36 controls in order")
         if data["instrumentId"] != old["instrumentId"]:
             raise ValueError("Instrument ID changed")
         archived = (
@@ -255,7 +322,9 @@ if __name__ == "__main__":
     parser.add_argument("bank", type=Path)
     parser.add_argument("--vst", type=Path, default=VST)
     parser.add_argument("--host", type=Path, default=HOST)
-    parser.add_argument("--previous", type=Path, help="27-, 31- or 34-control D274.kotone")
+    parser.add_argument(
+        "--previous", type=Path, help="27-, 31-, 34- or 36-control D274.kotone"
+    )
     parser.add_argument(
         "--full", action="store_true", help="all 88 keys and 127 velocities"
     )
