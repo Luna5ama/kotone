@@ -123,6 +123,21 @@ def check(args, folder):
     if tail(recital, 64) - tail(recital, 63) < 6:
         raise ValueError("Recital did not sustain at CC64 value 64")
     print("Continuous pedal tail (dBFS)", np.round(levels, 2))
+    # The first fractional lift should not clear the felt's contact history.
+    # CC64 at 34 and 35 straddles the lower edge of Half pedal = 0.46.
+    edge = []
+    for depth in (34, 35, 36):
+        events = [
+            Message("note_on", time=0.03708333, note=60, velocity=80),
+            Message("control_change", time=0.23841667, control=64, value=depth),
+            Message("note_off", time=0.35341667, note=60, velocity=0),
+        ]
+        x = render(player, (events, 1.4))
+        y = x[:, 32640:43680]  # 680 to 910 ms at 48 kHz.
+        edge.append(10 * np.log10(np.mean(y.astype(float) ** 2)))
+    print("First partial pedal steps (dBFS)", np.round(edge, 2))
+    if not np.all(np.diff(edge) > 0):
+        raise ValueError(f"Discontinuity at the start of half pedaling {edge}")
     if args.previous:
         old = json.loads(args.previous.read_bytes())
         ids = [c["id"] for c in old["controls"]]

@@ -44,7 +44,7 @@ struct Voice {
   float force[MaxContact];
   Vec bodyDrive[Bands / 4];
   int travel;
-  int contacts, closing, rebound;
+  int contacts, closing, rebound, contactAge;
   float reduction, level, levelFall, tailFall;
   int tail;
   int count, key, lag, age;
@@ -649,7 +649,7 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
       // stays lost. On the next release all surviving modes are damped.
       a.played = true;
       a.seated = false;
-      a.closing = 0;
+      a.closing = a.contactAge = 0;
     }
   }
   int slot = choose(s, rate);
@@ -741,7 +741,7 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   travel -= .00034f * memory;
   v.lag = int(fmaxf(0, rate * (travel + coeff(6)) * p[12] - v.contacts / 2));
   v.travel = v.lag;
-  v.closing = 0;
+  v.closing = v.contactAge = 0;
   v.rebound = 0;
   v.rise = 0;
   // Bridge motion builds over more than one reflection of the short
@@ -1230,6 +1230,8 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
     for (int h = 0; h < 3; h++)
       v.damping[h] = d[j][h] + t * (d[j + 1][h] - d[j][h]);
   }
+  if (!v.engaged || pressure <= 0)
+    v.contactAge = 0;
   v.engaged = v.seated || pressure > 0;
   const bool damp = v.engaged || v.damper > 0;
   float attenuation[Block], absorption[Block];
@@ -1237,6 +1239,13 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
     const float gap = .48f * pedal * (.72f + .28f * pedal);
     const float slope = 1.f / (.06f + .92f * gap);
     const float grazing = .13f + .87f * pressure * pressure * pressure;
+    // A slight lift prevents seating but does not reset the felt's
+    // absorption history. Blend the two loss curves while the felt
+    // still touches the string. Keep full closure and legacy unchanged.
+    float edge = pressure > 0.f && pedal > 0.f
+                     ? clamp(1.f - pedal * 2.f, 0.f, 1.f)
+                     : 0.f;
+    edge = edge * edge * (3.f - 2.f * edge) * v.feltAmount;
     // A lifted pedal can catch a damper while it is travelling. Once it
     // seats, the decaying aftersound cannot be sustained a second time.
     for (int i = start; i < frames; ++i) {
@@ -1254,7 +1263,8 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
           settle(action, v, i, i - start, sr);
         v.transferred = true;
       }
-      float elapsed = v.closing / sr;
+      ++v.contactAge;
+      float elapsed = (v.closing || edge <= 0.f ? v.closing : v.contactAge) / sr;
       float a = v.damping[0], b = v.damping[1], c = v.damping[2];
       float absorb = a + (b - a) * clamp((elapsed - .080f) / .168f, 0, 1) +
                      (c - b) * clamp((elapsed - .37f) / .31f, 0, 1) +
@@ -1262,6 +1272,8 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
       // Full closure uses the measured slopes. At intermediate lift
       // the string clears the felt as its excursion drops below the gap.
       // Intermittent contact then gives way to a much slower aftersound.
+      if (!v.closing && edge > 0.f)
+        absorb = a + edge * (absorb - a);
       const float strength = rate * absorb * v.damper;
       float touch = 1.f;
       if (pedal > 0.f && !v.seated && !v.played) {
@@ -1270,6 +1282,8 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
       }
       float effective = 1 - v.feltAmount * (1 - touch);
       float delayed = clamp((elapsed - .036f) * 15.625f, 0, 1);
+      if (!v.closing)
+        delayed *= edge;
       float closed = 1 - (1 - delayed) * pressure * pressure;
       float loss = .677f + closed * (v.railLoss - .677f);
       float rail = 1 - v.feltAmount * (1 - loss);
