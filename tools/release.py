@@ -132,6 +132,7 @@ CATEGORIES = {
     "Wire": "Plucks", "Ricochet": "Plucks", "LumeReed": "Plucks",
     "Edge": "Leads", "Ebon": "Bass", "Alloy": "Bass",
     "Prism": "Leads", "Cirrus": "Leads", "Flint": "Leads",
+    "Aurora": "Leads",
     "Halo": "Pads", "Flux": "Bass", "Trench": "Bass",
     "Aeria": "Vocals", "Holler": "Vocals", "LumeGrove": "Pads",
     "Glass": "Bells", "Scatter": "Arps",
