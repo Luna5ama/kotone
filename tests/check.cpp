@@ -114,10 +114,22 @@ int show(int argc, char **argv) {
   }
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   OleInitialize(nullptr);
+  // Exercise the host menu bridge, including hosts which decline a popup.
+  static clap_host_context_menu_t context{};
+  static clap_id lastMenu = CLAP_INVALID_ID;
+  static bool acceptMenu = false;
+  context.can_popup = [](const clap_host_t *) { return true; };
+  context.popup = [](const clap_host_t *, const clap_context_menu_target_t *t,
+                     int32_t screen, int32_t x, int32_t y) {
+    require(t && t->kind == CLAP_CONTEXT_MENU_TARGET_KIND_PARAM);
+    require(screen == 0 && x > 0 && y > 0);
+    lastMenu = t->id;
+    return acceptMenu;
+  };
   clap_host_t host{};
   host.clap_version = CLAP_VERSION;
-  host.get_extension = [](const clap_host_t *, const char *) -> const void * {
-    return nullptr;
+  host.get_extension = [](const clap_host_t *, const char *id) -> const void * {
+    return !strcmp(id, CLAP_EXT_CONTEXT_MENU) ? &context : nullptr;
   };
   auto p = factory.create_plugin(&factory, &host, Descriptor.id);
   require(p && p->init(p));
@@ -135,6 +147,25 @@ int show(int argc, char **argv) {
   cls.lpfnWndProc = [](HWND h, UINT m, WPARAM w, LPARAM l) -> LRESULT {
     if (m == WM_SIZE && s->pane)
       gui.set_size(&s->plugin, LOWORD(l), HIWORD(l));
+    if (m == WM_APP + 2) {
+      if (w) {
+        acceptMenu = !acceptMenu;
+        lastMenu = CLAP_INVALID_ID;
+      }
+      std::cout << lastMenu << std::endl;
+      return 0;
+    }
+    if (m == WM_APP + 3) {
+      std::array<float, Monitor::Size> left, right;
+      for (unsigned i = 0; i < left.size(); ++i) {
+        left[i] = .5f * std::sin(2 * rack::pi * i / 32);
+        right[i] = -left[i];
+      }
+      s->monitor.push(left.data(), right.data(), Monitor::Size);
+      s->panel->sendValues();
+      std::cout << "sent" << std::endl;
+      return 0;
+    }
     if (m == WM_APP + 1) {
       auto p = &s->plugin;
       if (w) {
@@ -204,6 +235,10 @@ int show(int argc, char **argv) {
           PostMessageW(frame, WM_APP, line == "enter", 0);
         else if (line == "park" || line == "resume")
           PostMessageW(frame, WM_APP + 1, line == "park", 0);
+        else if (line == "toggleMenu" || line == "lastMenu")
+          PostMessageW(frame, WM_APP + 2, line == "toggleMenu", 0);
+        else if (line == "spectrum")
+          PostMessageW(frame, WM_APP + 3, 0, 0);
         else
           drag(frame, wide(line));
       }

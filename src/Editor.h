@@ -243,9 +243,9 @@ struct Panel : std::enable_shared_from_this<Panel> {
            GetBValue(color)});
     InvalidateRect(pane, nullptr, TRUE);
   }
-  // colorNeutralBackground2 in Fluent's web themes.
+  // Match the first WebView frame (editor/theme.js).
   COLORREF background() const {
-    return dark ? RGB(31, 31, 31) : RGB(250, 250, 250);
+    return dark ? RGB(24, 24, 23) : RGB(241, 240, 236);
   }
   void layout() {
     RECT r;
@@ -435,6 +435,9 @@ struct Panel : std::enable_shared_from_this<Panel> {
   Json lastLive;
   void sendValues() {
     auto &rt = *s->current;
+    auto frame = s->monitor.read(s->rate);
+    if (!frame.is_null())
+      send(frame);
     int step = rt.rack.cursor.load(std::memory_order_relaxed);
     rack::Settings::Read settings(rt.rack.settings);
     Json params;
@@ -827,6 +830,7 @@ LRESULT CALLBACK paneProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR,
       InvalidateRect(h, nullptr, TRUE);
       return 0;
     case WM_SHOWWINDOW:
+      s->monitor.visible.store(w != 0, std::memory_order_relaxed);
       if (w)
         SetTimer(h, 1, 33, nullptr);
       else
@@ -849,6 +853,7 @@ LRESULT CALLBACK paneProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR,
       panel->click();
       return 0;
     case WM_DESTROY:
+      s->monitor.visible.store(false, std::memory_order_relaxed);
       panel->park();
       break;
     }

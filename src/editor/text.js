@@ -1,5 +1,16 @@
 // Panel strings. English keys double as the fallback language.
 const zh = {
+  "Output spectrum": "输出频谱",
+  "Stereo output": "立体声输出",
+  "EQ response and output spectrum": "均衡响应与输出频谱",
+  "Tap delay": "声部延迟",
+  "Stereo echoes": "左右回声",
+  "Decay envelope": "衰减包络",
+  "Pre-delay": "预延迟",
+  "Damping": "阻尼",
+  "Sample and hold": "采样保持",
+  "Transfer curve": "失真曲线",
+  "Pre-filter": "前置滤波",
   "Add modulation": "添加调制",
   "Reset to default": "恢复默认值",
   Category: "分类",

@@ -71,6 +71,8 @@ python tests/pack.py
 | wrapper | [free-audio/clap-wrapper](https://github.com/free-audio/clap-wrapper) | c3a2531a5e66572b4246fc64271e2103d0de37bb |
 | vst3 | [steinbergmedia/vst3sdk](https://github.com/steinbergmedia/vst3sdk) | 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96 |
 
+这个版本的 clap-wrapper 声明支持宿主菜单，但弹出函数直接返回失败。[HostMenu.cmake](../cmake/HostMenu.cmake) 只在构建目录中生成适配后的源文件，使用 VST3 的 IComponentHandler3 创建参数菜单。升级 wrapper 时需核对上游实现。共用 SDK 目录保持原样。
+
 CMake 下载带摘要校验的 nlohmann/json 3.12.0 和 miniz 3.1.0。先运行打包器生成内置乐器头文件。下面假设 KOTONE_SDKS 指向 SDK 目录，clang 在 PATH 上。
 
 ```powershell

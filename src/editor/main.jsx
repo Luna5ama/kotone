@@ -4,7 +4,6 @@ import {
   Body1Strong,
   Button,
   Caption1,
-  Card,
   Dialog,
   DialogActions,
   DialogBody,
@@ -44,8 +43,6 @@ import {
   tokens,
   useId,
   useToastController,
-  webDarkTheme,
-  webLightTheme,
 } from "@fluentui/react-components";
 import {
   ArrowDownloadRegular,
@@ -62,6 +59,7 @@ import {
   MoreHorizontalRegular,
 } from "@fluentui/react-icons";
 import { Studio } from "./Rack.jsx";
+import { darkTheme, lightTheme } from "./theme.js";
 import { ParameterMenus, useParamActions, menuPending } from "./Interaction.jsx";
 import { t } from "./text.js";
 
@@ -112,21 +110,9 @@ const useStyles = makeStyles({
   },
   libraryRows: { display: "flex", flexDirection: "column", rowGap: "4px", minHeight: 0, overflowY: "auto" },
   libraryItem: { justifyContent: "flex-start", textAlign: "left", minHeight: "54px", flexShrink: 0 },
-  header: {
-    display: "flex",
-    alignItems: "center",
-    columnGap: tokens.spacingHorizontalM,
-    padding: `${tokens.spacingVerticalL} ${tokens.spacingHorizontalXL} ${tokens.spacingVerticalM}`,
-  },
   title: { flexGrow: 1, minWidth: 0, display: "flex", flexDirection: "column" },
   clip: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
   subtle: { color: tokens.colorNeutralForeground3 },
-  presets: {
-    display: "flex",
-    alignItems: "center",
-    columnGap: tokens.spacingHorizontalXS,
-    padding: `0 ${tokens.spacingHorizontalXL} ${tokens.spacingVerticalL}`,
-  },
   dropdown: { flexGrow: 1, minWidth: 0 },
   listbox: { maxHeight: "min(320px, 60vh)" },
   message: { margin: `0 ${tokens.spacingHorizontalXL} ${tokens.spacingVerticalM}`, flexShrink: 0 },
@@ -141,10 +127,10 @@ const useStyles = makeStyles({
   },
   grid: {
     display: "grid",
-    gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 320px), 1fr))",
+    gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 340px), 1fr))",
     gap: tokens.spacingHorizontalM,
   },
-  card: { rowGap: tokens.spacingVerticalXS },
+  card: { display: "flex", flexDirection: "column", minWidth: 0, rowGap: tokens.spacingVerticalXS },
   row: { display: "flex", alignItems: "center", columnGap: tokens.spacingHorizontalS },
   name: { flexGrow: 1, minWidth: 0 },
   value: {
@@ -313,63 +299,63 @@ const ControlCard = memo(function ControlCard({ control: c, value, set, rebind, 
     target: local ? null : { slot: c.slot }, reset, link: add, rebind: () => rebind(c),
   });
   return (
-        <Card className={s.card} data-control={c.id} {...actions}>
-          <div className={s.row}>
-            <Body1Strong id={id} className={mergeClasses(s.name, s.clip)} title={c.name}>
-              {c.name}
-            </Body1Strong>
-            <Tooltip relationship="label" content={t("Add modulation")}>
-              <Button className="kr-card-link" size="small" appearance="subtle" icon={<AddRegular />}
-                data-linked={!!modulated} onClick={add} />
-            </Tooltip>
-            {last > 0 ? (
-              <Body1Strong className={s.chosen} data-value>
-                {format(c, value)}
-              </Body1Strong>
-            ) : (
-              <ValueBox control={c} value={value} label={c.name} onChange={(v) => set(c.slot, v)} />
-            )}
-            <Tooltip
-              relationship="description"
-              content={
-                local ? t("Not exposed to the DAW") : t("DAW parameter {0}. Select to change.", slotName(c.slot))
-              }
+    <div className={s.card} data-control={c.id} {...actions}>
+      <div className={s.row}>
+        <Body1Strong id={id} className={mergeClasses(s.name, s.clip)} title={c.name}>
+          {c.name}
+        </Body1Strong>
+        <Tooltip relationship="label" content={t("Add modulation")}>
+          <Button className="kr-card-link" size="small" appearance="subtle" icon={<AddRegular />}
+            data-linked={!!modulated} onClick={add} />
+        </Tooltip>
+        {last > 0 ? (
+          <Body1Strong className={s.chosen} data-value>
+            {format(c, value)}
+          </Body1Strong>
+        ) : (
+          <ValueBox control={c} value={value} label={c.name} onChange={(v) => set(c.slot, v)} />
+        )}
+        <Tooltip
+          relationship="description"
+          content={
+            local ? t("Not exposed to the DAW") : t("DAW parameter {0}. Select to change.", slotName(c.slot))
+          }
+        >
+          <Button className={s.slot} data-slot={c.slot} size="small" appearance="subtle" onClick={() => rebind(c)}>
+            {local ? t("Local") : slotName(c.slot)}
+          </Button>
+        </Tooltip>
+      </div>
+      <Slider
+        className={s.slider}
+        aria-labelledby={id}
+        aria-valuetext={`${format(c, value)} ${c.unit}`.trim()}
+        // A fractional step would make Fluent paint a tick for each one.
+        max={last > 0 ? last : 1000}
+        step={last > 0 ? 1 : undefined}
+        value={last > 0 ? position(c, value) : Math.round(value * 1000)}
+        onChange={(_, d) => set(c.slot, d.value / (last > 0 ? last : 1000))}
+        onDoubleClick={reset}
+      />
+      {last > 0 && (
+        <div className={s.steps}>
+          {c.steps.map((name, i) => (
+            <button
+              key={i}
+              type="button"
+              tabIndex={-1}
+              className={mergeClasses(s.step, i === position(c, value) && s.current)}
+              style={{ left: `${(100 * i) / last}%` }}
+              onClick={() => set(c.slot, i / last)}
             >
-              <Button className={s.slot} data-slot={c.slot} size="small" appearance="subtle" onClick={() => rebind(c)}>
-                {local ? t("Local") : slotName(c.slot)}
-              </Button>
-            </Tooltip>
-          </div>
-          <Slider
-            className={s.slider}
-            aria-labelledby={id}
-            aria-valuetext={`${format(c, value)} ${c.unit}`.trim()}
-            // A fractional step would make Fluent paint a tick for each one.
-            max={last > 0 ? last : 1000}
-            step={last > 0 ? 1 : undefined}
-            value={last > 0 ? position(c, value) : Math.round(value * 1000)}
-            onChange={(_, d) => set(c.slot, d.value / (last > 0 ? last : 1000))}
-            onDoubleClick={reset}
-          />
-          {last > 0 && (
-            <div className={s.steps}>
-              {c.steps.map((name, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  tabIndex={-1}
-                  className={mergeClasses(s.step, i === position(c, value) && s.current)}
-                  style={{ left: `${(100 * i) / last}%` }}
-                  onClick={() => set(c.slot, i / last)}
-                >
-                  {name}
-                </button>
-              ))}
-            </div>
-          )}
-          {modulated && <span className="kr-meter" data-meter={"@" + c.identity} />}
-          <Caption1 className={s.subtle}>{c.description}</Caption1>
-        </Card>
+              {name}
+            </button>
+          ))}
+        </div>
+      )}
+      {modulated && <span className="kr-meter" data-meter={"@" + c.identity} />}
+      <Caption1 className={s.subtle}>{c.description}</Caption1>
+    </div>
   );
 });
 
@@ -566,95 +552,106 @@ function App({ state, values, error, setError, busy, setBusy, set, exported }) {
   if (state.source === "project") source = t("Sound saved in this project");
 
   return (
-    <div className={s.app}>
-      <header className={s.header}>
-        <div className={s.title}>
-          <Subtitle1 as="h1" className={s.clip} style={{ margin: 0 }} title={state.name}>
-            {state.name}
-          </Subtitle1>
-          <Caption1 className={mergeClasses(s.subtle, s.clip)} title={state.path || undefined} data-source={state.source}>
-            {source}
-          </Caption1>
-        </div>
-        <Button appearance="primary" icon={<LibraryRegular />} onClick={() => setLibrary(true)}>
-          {t("Library")}
-        </Button>
-        <Button icon={<FolderOpenRegular />} onClick={() => send("open")}>
-          {t("Open")}
-        </Button>
-        <Button icon={<ArrowExportRegular />} onClick={() => send("export")}>
-          {t("Export")}
-        </Button>
-        <Menu
-          checkedValues={{ theme: [state.theme] }}
-          onCheckedValueChange={(_, d) => send("theme", { value: d.checkedItems[0] })}
-        >
-          <MenuTrigger disableButtonEnhancement>
-            <Tooltip content={t("More")} relationship="label">
-              <Button appearance="subtle" icon={<MoreHorizontalRegular />} />
+    <div className={mergeClasses(s.app, "kr-app")}>
+      <div className="kr-mast">
+        <header>
+          <div className="kr-identity">
+            <svg className="kr-mark" viewBox="0 0 36 36" aria-label="Kotone">
+              <path d="M4 13V23 M11 6V30 M18 11V25 M25 4L18 13 M25 32L18 23 M32 14V22"
+                fill="none" stroke="currentColor" strokeWidth="3.6" strokeLinecap="round" />
+            </svg>
+            <div className={s.title}>
+              <Subtitle1 as="h1" className={s.clip} style={{ margin: 0 }} title={state.name}>
+                {state.name}
+              </Subtitle1>
+              <Caption1 className={mergeClasses(s.subtle, s.clip)} title={state.path || undefined} data-source={state.source}>
+                {source}
+              </Caption1>
+            </div>
+          </div>
+          <div className="kr-tools">
+            <Button appearance="primary" icon={<LibraryRegular />} onClick={() => setLibrary(true)}>
+              {t("Library")}
+            </Button>
+            <Button appearance="subtle" icon={<FolderOpenRegular />} onClick={() => send("open")}>
+              {t("Open")}
+            </Button>
+            <Button appearance="subtle" icon={<ArrowExportRegular />} onClick={() => send("export")}>
+              {t("Export")}
+            </Button>
+            <Menu
+              checkedValues={{ theme: [state.theme] }}
+              onCheckedValueChange={(_, d) => send("theme", { value: d.checkedItems[0] })}
+            >
+              <MenuTrigger disableButtonEnhancement>
+                <Tooltip content={t("More")} relationship="label">
+                  <Button appearance="subtle" icon={<MoreHorizontalRegular />} />
+                </Tooltip>
+              </MenuTrigger>
+              <MenuPopover>
+                <MenuList>
+                  <MenuGroup>
+                    <MenuGroupHeader>{t("Theme")}</MenuGroupHeader>
+                    <MenuItemRadio name="theme" value="system">
+                      {t("Use system setting")}
+                    </MenuItemRadio>
+                    <MenuItemRadio name="theme" value="light">
+                      {t("Light")}
+                    </MenuItemRadio>
+                    <MenuItemRadio name="theme" value="dark">
+                      {t("Dark")}
+                    </MenuItemRadio>
+                  </MenuGroup>
+                  <MenuDivider />
+                  <MenuGroup>
+                    <MenuGroupHeader>Kotone {state.version}</MenuGroupHeader>
+                  </MenuGroup>
+                </MenuList>
+              </MenuPopover>
+            </Menu>
+          </div>
+        </header>
+        <div className="kr-presets">
+          <span className="kr-counter">{String(preset + 1).padStart(2, "0")} / {String(presets.length).padStart(2, "0")}</span>
+          <Dropdown
+            className={s.dropdown}
+            aria-label={t("Preset")}
+            listbox={{ className: s.listbox }}
+            value={presets[preset]}
+            selectedOptions={[String(preset)]}
+            onOptionSelect={(_, d) => choose(Number(d.optionValue))}
+          >
+            {presets.map((name, i) => (
+              <Option key={i} value={String(i)}>
+                {name}
+              </Option>
+            ))}
+          </Dropdown>
+          <Toolbar aria-label={t("Preset")} style={{ padding: 0 }}>
+            <Tooltip content={t("Previous preset")} relationship="label">
+              <ToolbarButton icon={<ChevronLeftRegular />} disabled={presets.length < 2} onClick={() => step(-1)} />
             </Tooltip>
-          </MenuTrigger>
-          <MenuPopover>
-            <MenuList>
-              <MenuGroup>
-                <MenuGroupHeader>{t("Theme")}</MenuGroupHeader>
-                <MenuItemRadio name="theme" value="system">
-                  {t("Use system setting")}
-                </MenuItemRadio>
-                <MenuItemRadio name="theme" value="light">
-                  {t("Light")}
-                </MenuItemRadio>
-                <MenuItemRadio name="theme" value="dark">
-                  {t("Dark")}
-                </MenuItemRadio>
-              </MenuGroup>
-              <MenuDivider />
-              <MenuGroup>
-                <MenuGroupHeader>Kotone {state.version}</MenuGroupHeader>
-              </MenuGroup>
-            </MenuList>
-          </MenuPopover>
-        </Menu>
-      </header>
-      <div className={s.presets}>
-        <Dropdown
-          className={s.dropdown}
-          aria-label={t("Preset")}
-          listbox={{ className: s.listbox }}
-          value={presets[preset]}
-          selectedOptions={[String(preset)]}
-          onOptionSelect={(_, d) => choose(Number(d.optionValue))}
-        >
-          {presets.map((name, i) => (
-            <Option key={i} value={String(i)}>
-              {name}
-            </Option>
-          ))}
-        </Dropdown>
-        <Toolbar aria-label={t("Preset")} style={{ padding: 0 }}>
-          <Tooltip content={t("Previous preset")} relationship="label">
-            <ToolbarButton icon={<ChevronLeftRegular />} disabled={presets.length < 2} onClick={() => step(-1)} />
-          </Tooltip>
-          <Tooltip content={t("Next preset")} relationship="label">
-            <ToolbarButton icon={<ChevronRightRegular />} disabled={presets.length < 2} onClick={() => step(1)} />
-          </Tooltip>
-          <Tooltip content={t("Restore preset values")} relationship="label">
-            <ToolbarButton icon={<ArrowResetRegular />} onClick={restore} />
-          </Tooltip>
-        </Toolbar>
+            <Tooltip content={t("Next preset")} relationship="label">
+              <ToolbarButton icon={<ChevronRightRegular />} disabled={presets.length < 2} onClick={() => step(1)} />
+            </Tooltip>
+            <Tooltip content={t("Restore preset values")} relationship="label">
+              <ToolbarButton icon={<ArrowResetRegular />} onClick={restore} />
+            </Tooltip>
+          </Toolbar>
+        </div>
       </div>
       {error && <ErrorBar error={error} onDismiss={() => setError(null)} />}
       <ParameterMenus key={rev} state={state} send={send} releaseFocus={releaseFocus}>
-      <Studio state={state} send={send} scroll={s.scroll}>
-        {(link, routes) => (
-          <div className={s.grid}>
-            {controls.map((c) => (
-              <ControlCard key={c.id} control={c} value={values[c.slot]} set={set} rebind={setRebinding}
-                link={link} modulated={routes.some((r) => r.to === "@" + c.identity)} />
-            ))}
-          </div>
-        )}
-      </Studio>
+        <Studio state={state} send={send} scroll={s.scroll}>
+          {(link, routes) => (
+            <div className={s.grid}>
+              {controls.map((c) => (
+                <ControlCard key={c.id} control={c} value={values[c.slot]} set={set} rebind={setRebinding}
+                  link={link} modulated={routes.some((r) => r.to === "@" + c.identity)} />
+              ))}
+            </div>
+          )}
+        </Studio>
       </ParameterMenus>
       {library && (
         <Library onClose={() => setLibrary(false)} onSelect={(item) => {
@@ -747,7 +744,7 @@ function Root() {
   if (!state) return null;
   return (
     <FluentProvider
-      theme={state.dark ? webDarkTheme : webLightTheme}
+      theme={state.dark ? darkTheme : lightTheme}
       style={{ height: "100%", colorScheme: state.dark ? "dark" : "light" }}
     >
       <App {...{ state, values, error, setError: dismiss, busy, setBusy, set, exported }} />

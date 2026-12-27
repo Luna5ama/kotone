@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-from editor import HOST, Panel, expect, sync_playwright
+from editor import HOST, Panel, chosen, expect, pick, sync_playwright
 
 
 def verify(package):
@@ -50,10 +50,10 @@ def verify(package):
             # Glass and Wire both omit the rack. A manually edited patch must
             # not survive opening Wire, even when no new rack is supplied.
             page.locator('[data-tab="Sequencer"]').click()
-            pattern = page.locator('[data-param="mode"] select')
-            voice = page.locator('[data-param="voice"] select')
-            pattern.select_option("1")
-            voice.select_option("2")
+            pattern = page.locator('[data-param="mode"]')
+            voice = page.locator('[data-param="voice"]')
+            pick(pattern, "1")
+            pick(voice, "2")
             page.locator('[data-tab="Effects"]').click()
             page.locator("[data-fx=delay] .kr-power").click()
             library.click()
@@ -61,8 +61,8 @@ def verify(package):
             timber.click()
             expect(page.locator("h1")).to_contain_text("Timber")
             page.locator('[data-tab="Sequencer"]').click()
-            expect(pattern).to_have_value("0")
-            expect(voice).to_have_value("0")
+            chosen(pattern, "0")
+            chosen(voice, "0")
             page.locator('[data-tab="Effects"]').click()
             expect(page.locator(".kr-power[aria-pressed=true]")).to_have_count(0)
             library.click()

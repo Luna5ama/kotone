@@ -1,11 +1,17 @@
 import { createContext, useContext, useState, useRef, useEffect, useMemo } from "react";
 import { Choice, useParamActions } from "./Interaction.jsx";
+import { EffectPreview, Equalizer, OutputMeter, OutputPlot, Plot } from "./Plots.jsx";
+import {
+  ArrowCounterclockwiseRegular, ChevronDownRegular, ChevronUpRegular, PowerRegular,
+  MusicNote2Regular, OptionsRegular, DataLineRegular, DataHistogramRegular,
+} from "@fluentui/react-icons";
 import css from "./rack.css";
 
 const zh = navigator.language.toLowerCase().startsWith("zh");
 const tr = (en, cn) => (zh ? cn : en);
 const tabs = ["Instrument", "Sequencer", "Effects", "Modulation"];
 const titles = zh ? ["乐器", "琶音与滑奏", "效果链", "调制"] : tabs;
+const tabIcons = [MusicNote2Regular, DataHistogramRegular, OptionsRegular, DataLineRegular];
 const fxNames = {
   chorus: "Chorus", drive: "Distortion", decimate: "Decimate", eq: "EQ", delay: "Delay", reverb: "Reverb",
 };
@@ -115,6 +121,7 @@ function Param({ id }) {
     links = routes.filter((r) => r.to === id);
   const drag = useRef(null);
   const [draft, setDraft] = useState(null);
+  const original = useRef(null);
   const whole = ["length", "voices"].includes(id);
   const update = (y) => {
     const patch = { [id]: clamp(whole ? Math.round(y) : +y.toPrecision(5), d.min, d.max) };
@@ -221,7 +228,8 @@ function Param({ id }) {
               step="any"
               value={draft ?? +x.toPrecision(5)}
               onFocus={(e) => {
-                setDraft(String(+x.toPrecision(5)));
+                original.current = +x.toPrecision(5);
+                setDraft(String(original.current));
                 e.target.select();
               }}
               onChange={(e) => setDraft(e.target.value)}
@@ -234,7 +242,9 @@ function Param({ id }) {
               }}
               onBlur={(e) => {
                 const y = e.target.valueAsNumber;
-                if (Number.isFinite(y) && y !== +x.toPrecision(5)) update(y);
+                // A host automation update during focus must survive a click
+                // away from an input that was never edited.
+                if (Number.isFinite(y) && y !== original.current) update(y);
                 setDraft(null);
               }}
             />
@@ -366,214 +376,34 @@ function Sequence() {
     </>
   );
 }
-const logX = (f) => Math.log(f / 20) / Math.log(1000);
-function response(v, f, sr) {
-  let sum = 0;
-  for (let i = 1; i <= 6; i++) {
-    const id = "eq" + i,
-      type = v[id + "Type"],
-      A = 10 ** (v[id + "Gain"] / 40);
-    if (type === 5) continue;
-    let k = 1 / v[id + "Q"],
-      g = Math.tan(Math.PI * Math.min(0.48, v[id + "Freq"] / sr)),
-      a = 1,
-      b = 0,
-      c = 0;
-    if (type === 0) {
-      k /= A;
-      b = k * (A * A - 1);
-    }
-    if (type === 1) {
-      g /= Math.sqrt(A);
-      b = k * (A - 1);
-      c = A * A - 1;
-    }
-    if (type === 2) {
-      g *= Math.sqrt(A);
-      a = A * A;
-      b = k * (1 - A) * A;
-      c = 1 - A * A;
-    }
-    if (type === 3) {
-      c = -clamp((v[id + "Freq"] - 20) / 5);
-      b = k * c;
-    }
-    if (type === 4) {
-      c = clamp((20000 - v[id + "Freq"]) / 4000);
-      a = 1 - c;
-    }
-    const x = Math.tan(Math.PI * Math.min(0.499, f / sr)) / g,
-      re = 1 - x * x;
-    sum +=
-      10 *
-      Math.log10(Math.max(1e-12, ((a * re + c) ** 2 + ((a * k + b) * x) ** 2) / (re * re + (k * x) ** 2)));
-  }
-  return sum;
-}
-function Equalizer() {
-  const { v, set, sr } = useContext(ctx);
-  const [band, select] = useState(1);
-  const drag = useRef(null);
+function SourceGraph({ lines }) {
   return (
-    <>
-      <svg
-        className="kr-plot kr-eq"
-        viewBox="0 0 520 190"
-        onPointerMove={(e) => {
-          if (!drag.current) return;
-          const pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(
-            e.currentTarget.getScreenCTM().inverse(),
-          );
-          const id = "eq" + drag.current;
-          set({
-            [id + "Freq"]: Math.round(20 * 1000 ** clamp((pt.x - 22) / 476)),
-            ...(v[id + "Type"] < 3 && { [id + "Gain"]: +clamp((90 - pt.y) / 3, -24, 24).toFixed(1) }),
-          });
-        }}
-        onLostPointerCapture={() => (drag.current = null)}
-      >
-        {[50, 100, 200, 500, 1000, 2000, 5000, 10000].map((f) => (
-          <g key={f} transform={"translate(" + (22 + 476 * logX(f)) + " 0)"}>
-            <path d="M0 8V166" />
-            <text y={182} textAnchor="middle">
-              {f >= 1000 ? f / 1000 + "k" : f}
-            </text>
+    <Plot className="kr-source-plot">
+      {({ width, height }) => {
+        const x = (u) => 15 + u * (width - 30);
+        const y = (v) => height / 2 - (height / 2 - 16) * v;
+        return <>
+          <g className="kr-grid">
+            <path d={"M15 " + y(0) + "H" + x(1)} />
+            {[.25, .5, .75].map((u) => <path key={u} d={"M" + x(u) + " 12V" + (height - 12)} />)}
           </g>
-        ))}
-        {[-24, -12, 0, 12, 24].map((db) => (
-          <g key={db} transform={"translate(0 " + (90 - 3 * db) + ")"}>
-            <path d="M22 0H508" />
-            <text x="2" y="4">
-              {db}
-            </text>
-          </g>
-        ))}
-        <polyline
-          points={range(477)
-            .map((i) => [22 + i, 90 - clamp(response(v, 20 * 1000 ** (i / 476), sr), -30, 30) * 3].join(","))
-            .join(" ")}
-        />
-        {range(6).map((i) => {
-          const id = "eq" + (i + 1);
-          return (
-            <g
-              key={id}
-              data-node={i + 1}
-              data-active={band === i + 1}
-              transform={
-                "translate(" +
-                (22 + 476 * logX(v[id + "Freq"])) +
-                " " +
-                (90 - 3 * (v[id + "Type"] < 3 ? v[id + "Gain"] : 0)) +
-                ")"
-              }
-              onPointerDown={(e) => {
-                drag.current = i + 1;
-                select(i + 1);
-                e.currentTarget.ownerSVGElement.setPointerCapture(e.pointerId);
-              }}
-            >
-              <circle r="10" />
-              <text textAnchor="middle" y="4">
-                {i + 1}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
-      <div className="kr-row">
-        {range(6).map((i) => (
-          <button data-active={band === i + 1} key={i} onClick={() => select(i + 1)}>
-            {i + 1}
-          </button>
-        ))}
-      </div>
-      <Group id={"EQ " + band} />
-    </>
+          {lines.map((line, i) => (
+            <polyline key={i} className="kr-trace" points={range(481)
+              .map((k) => x(k / 480) + "," + y(line(k / 480))).join(" ")} />
+          ))}
+        </>;
+      }}
+    </Plot>
   );
 }
-function Plot({ lines }) {
-  return (
-    <svg className="kr-plot" viewBox="0 0 480 116" preserveAspectRatio="none">
-      <path d="M0 58H480 M120 0V116 M240 0V116 M360 0V116" />
-      {lines.map((line, i) => (
-        <polyline
-          key={i}
-          style={{ opacity: 1 - i / Math.max(2, lines.length) }}
-          points={range(481)
-            .map((k) => k + "," + (58 - 48 * line(k / 480)))
-            .join(" ")}
-        />
-      ))}
-    </svg>
-  );
-}
-function Shape({ id }) {
-  const { v } = useContext(ctx);
-  if (id === "decimate") {
-    const ticks = v.decimateHz * 0.004;
-    const wave = (x) => 0.85 * Math.sin(4 * Math.PI * x);
-    return (
-      <Plot lines={[(x) => {
-        const held = wave(Math.floor(x * ticks) / ticks);
-        return wave(x) + (held - wave(x)) * v.decimateMix / 100;
-      }]} />
-    );
-  }
-  if (id === "chorus")
-    return (
-      <Plot
-        lines={range(v.voices).map(
-          (i) => (x) => 0.05 * v.depth * Math.sin(6.283 * (x * v.chRate + i / v.voices)) + 0.08 * i - 0.2,
-        )}
-      />
-    );
-  if (id === "delay")
-    return (
-      <Plot
-        lines={[
-          (x) =>
-            (v.feedback / 100) ** Math.floor(x * 8) *
-            Math.exp(-10 * ((x * 8) % 1)) *
-            (Math.floor(x * 8) % 2 ? 1 - (2 * v.ping) / 100 : 1),
-        ]}
-      />
-    );
-  if (id === "reverb")
-    return (
-      <Plot
-        lines={[1, -1].map(
-          (s) => (x) =>
-            x < v.pre / 4000
-              ? 0
-              : s * Math.exp((-6.908 * (4 * x - v.pre / 1000)) / v.tail) * (0.7 + 0.3 * Math.sin(1321 * x)),
-        )}
-      />
-    );
-  return (
-    <Plot
-      lines={[
-        (x) => {
-          const y = (2 * x - 1) * 10 ** (v.drive / 20) + v.bias;
-          return [
-            Math.tanh(y),
-            clamp(y, -1, 1),
-            Math.tanh(y * (y > 0 ? 1.45 : 0.65)),
-            1 - Math.abs(y - 1 - 4 * Math.round((y - 1) / 4)),
-            Math.round(12 * clamp(y, -1, 1)) / 12,
-            y / Math.sqrt(1 + y * y),
-          ][v.shape];
-        },
-      ]}
-    />
-  );
-}
-function Effects() {
-  const { rack, edit } = useContext(ctx);
+function chainOrder(rack) {
   const saved = rack.order || ["drive", "chorus", "decimate", "eq", "delay", "reverb"];
-  const order = saved.includes("decimate") ? saved : [...saved, "decimate"];
+  return saved.includes("decimate") ? saved : [...saved, "decimate"];
+}
+function Effects({ selected, select }) {
+  const { rack, edit, v, defs, sr, tempo, set, link } = useContext(ctx);
+  const order = chainOrder(rack);
   const enabled = rack.enabled || {};
-  const [selected, select] = useState(() => order.find((id) => enabled[id]) || order[0]);
   const [over, hover] = useState(null);
   const target = (e) => document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-fx]")?.dataset.fx;
   const move = (id, index) => {
@@ -585,6 +415,10 @@ function Effects() {
   return (
     <div className="kr-fx">
       <div className="kr-chain">
+        <div className="kr-chain-title">
+          <strong>{tr("Signal chain", "信号链")}</strong>
+          <small>{tr("Drag to reorder", "拖动排序")}</small>
+        </div>
         {order.map((k, i) => (
           <div key={k} data-fx={k} className="kr-row" data-active={selected === k} data-over={over === k}>
             <span
@@ -601,7 +435,9 @@ function Effects() {
                 if (e.currentTarget.hasPointerCapture(e.pointerId)) move(k, order.indexOf(target(e)));
               }}
             >
-              ⠿
+              <svg width="14" height="20" aria-hidden="true">
+                {range(6).map((p) => <circle key={p} cx={4 + p % 2 * 5} cy={5 + Math.floor(p / 2) * 5} r="1.3" />)}
+              </svg>
             </span>
             <button
               className="kr-power"
@@ -612,41 +448,44 @@ function Effects() {
                 edit({ enabled: { ...enabled, [k]: !enabled[k] } });
               }}
             >
-              ⏻
+              <PowerRegular />
             </button>
             <button className="kr-name" onClick={() => select(k)}>
               {fxNames[k]}
             </button>
-            <div>
-              <button disabled={!i} onClick={() => move(k, i - 1)}>
-                ↑
+            <div className="kr-arrows">
+              <button aria-label={tr("Move up", "上移")} disabled={!i} onClick={() => move(k, i - 1)}>
+                <ChevronUpRegular />
               </button>
-              <button disabled={i === order.length - 1} onClick={() => move(k, i + 1)}>
-                ↓
+              <button aria-label={tr("Move down", "下移")} disabled={i === order.length - 1} onClick={() => move(k, i + 1)}>
+                <ChevronDownRegular />
               </button>
             </div>
           </div>
         ))}
-        <small>{tr("Drag to reorder", "拖动模块调整顺序")}</small>
         <button
           className="kr-protect"
           data-active={!!rack.protect}
           aria-pressed={!!rack.protect}
           onClick={() => edit({ protect: !rack.protect })}
         >
-          {tr("Output soft clip", "输出软限幅")} · {rack.protect ? "ON" : "OFF"}
+          {tr("Output soft clip", "输出软限幅")} <i />
         </button>
       </div>
-      <div className="kr-section">
-        <div className="kr-row">
+      <div className="kr-section kr-unit" data-unit={selected}>
+        <div className="kr-row kr-unit-head">
           <strong>{fxNames[selected]}</strong>
-          <small>{enabled[selected] ? "ON" : "BYPASS"}</small>
+          <button className="kr-bypass" aria-pressed={!!enabled[selected]}
+            onClick={() => edit({ enabled: { ...enabled, [selected]: !enabled[selected] } })}>
+            {enabled[selected] ? "ON" : "BYPASS"}
+          </button>
+          {selected === "eq" && <small>{tr("Output spectrum", "输出频谱")} · dB</small>}
         </div>
         {selected === "eq" ? (
-          <Equalizer />
+          <Equalizer {...{ v, defs, sr, set, link }} controls={(id) => <Group id={id} />} />
         ) : (
           <>
-            <Shape id={selected} />
+            <EffectPreview {...{ v, sr, tempo, defs }} id={selected} />
             <Group id={fxNames[selected]} />
           </>
         )}
@@ -665,7 +504,7 @@ function SourcePlot({ source }) {
       r = get("release"),
       s = get("sustain") * 0.01;
     return (
-      <Plot
+      <SourceGraph
         lines={[
           (x) => {
             const t = x * (a + d + r + 500);
@@ -684,7 +523,7 @@ function SourcePlot({ source }) {
     );
   }
   return (
-    <Plot
+    <SourceGraph
       lines={[
         (x) => {
           const p = (x * 2 + get("phase") / 360) % 1;
@@ -789,6 +628,8 @@ export function Studio({ state, send, children, scroll }) {
     [tab, open] = useState(0),
     [step, setStep] = useState(-1);
   const [source, select] = useState("ENV 1");
+  const order = chainOrder(rack);
+  const [effect, selectEffect] = useState(() => order.find((k) => rack.enabled?.[k]) || order[0]);
   const [clock, setClock] = useState({ tempo: state.tempo, rate: state.rate });
   useEffect(() => {
     save(state.rack);
@@ -846,6 +687,10 @@ export function Studio({ state, send, children, scroll }) {
     open(i);
     main.current.scrollTop = 0;
   };
+  const showEffect = (id) => {
+    selectEffect(id);
+    switchTo(2);
+  };
   const link = (to, from = source) => {
     if (routes.length < 128)
       edit({
@@ -874,12 +719,18 @@ export function Studio({ state, send, children, scroll }) {
     >
       <style>{css}</style>
       <nav className="kr-tabs kr">
-        {titles.map((t, i) => (
-          <button key={t} data-tab={tabs[i]} data-active={i === tab} onClick={() => switchTo(i)}>
-            {t}
-            {i === 3 && routes.length ? " · " + routes.length : ""}
-          </button>
-        ))}
+        {titles.map((t, i) => {
+          const Icon = tabIcons[i];
+          return <button key={t} data-tab={tabs[i]} data-active={i === tab} aria-pressed={i === tab} onClick={() => switchTo(i)}>
+            <Icon />{t}
+            {i === 3 && routes.length ? <span>{routes.length}</span> : null}
+          </button>;
+        })}
+        <div className="kr-status">
+          <span>{+(clock.rate / 1000).toFixed(2)} kHz</span>
+          <span>{+clock.tempo.toFixed(2)} BPM</span>
+          <OutputMeter />
+        </div>
         {tab !== 0 && (
           <button
             className="kr-clear"
@@ -891,15 +742,29 @@ export function Studio({ state, send, children, scroll }) {
               ask(false);
             }}
           >
-            {confirm ? tr("Reset all?", "确认清空？") : "↺"}
+            {confirm ? tr("Reset all?", "确认清空？") : <ArrowCounterclockwiseRegular />}
           </button>
         )}
       </nav>
       <main className={scroll} ref={main}>
         {tab === 0 ? (
-          children(link, routes)
+          <>
+            {children(link, routes)}
+            <div className="kr kr-overview">
+              <div className="kr-display">
+                <div className="kr-caption"><span>{tr("Output spectrum", "输出频谱")}</span><strong>dBFS</strong></div>
+                <OutputPlot />
+              </div>
+              <div className="kr-quick">
+                {order.map((id) => <button key={id} data-on={!!rack.enabled?.[id]} onClick={() => showEffect(id)}>
+                  <i />{fxNames[id]}
+                </button>)}
+              </div>
+            </div>
+          </>
         ) : (
-          <div className="kr">{tab === 1 ? <Sequence /> : tab === 2 ? <Effects /> : <Modulation />}</div>
+          <div className="kr">{tab === 1 ? <Sequence /> : tab === 2 ?
+            <Effects selected={effect} select={selectEffect} /> : <Modulation />}</div>
         )}
       </main>
     </ctx.Provider>

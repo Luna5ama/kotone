@@ -28,6 +28,7 @@
 #pragma comment(lib, "version.lib")
 
 #include "Runtime.h"
+#include "Monitor.h"
 #include "Version.h"
 namespace {
 
@@ -71,6 +72,7 @@ struct Instrument {
     scale = next;
   }
   float rate = 48000;
+  Monitor monitor;
   fs::path source;
   fs::file_time_type stamp{};
   // "builtin", "file" while following source, or "project".
@@ -301,6 +303,7 @@ clap_process_status CLAP_ABI process(Plugin p, const clap_process_t *io) {
     s.event(rt, h, output[0] + at, output[1] + at);
   }
   run(io->frames_count);
+  s.monitor.push(output[0], output[1], io->frames_count);
   return CLAP_PROCESS_CONTINUE;
 }
 

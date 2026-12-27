@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from bank import read_bank
 
 ROOT = Path(__file__).resolve().parents[1]
-HOST = ROOT / "build/host/Release/check.exe"
+HOST = Path(os.environ.get("KOTONE_TEST_HOST", ROOT / "build/host/Release/check.exe"))
 KEY = r"Software\Kotone"
 
 
@@ -106,6 +106,15 @@ class Panel:
         cdp.detach()
 
 
+def pick(row, value):
+    row.get_by_role("combobox").first.click()
+    row.page.locator(f'[data-choice="{value}"]').click()
+
+
+def chosen(row, value):
+    expect(row.get_by_role("combobox").first).to_have_attribute("data-value", str(value))
+
+
 def run(panel, work, shots, scatter):
     def shot(panel, name):
         if shots:
@@ -119,6 +128,22 @@ def run(panel, work, shots, scatter):
     expect(title).to_have_text("琉璃 Glass • FM Bells")
     expect(source).to_have_attribute("data-source", "builtin")
     shot(panel, "builtin")
+    page.evaluate("""() => chrome.webview.addEventListener("message", ({data}) => {
+        if (data.type === "monitor") window.spectrum = data;
+    })""")
+    assert panel.tell("spectrum") == "sent"
+    page.wait_for_function("!!window.spectrum", timeout=2500)
+    frame = page.evaluate("window.spectrum")
+    assert frame["left"] == frame["right"] == 0.5
+    bins = frame["bins"]
+    assert len(bins) == 192 and -7 <= max(bins) <= -5
+    assert abs(20 * 1000 ** (bins.index(max(bins)) / 191) - 1500) < 40
+    panel.tell("toggleMenu")
+    page.locator("[data-control]").first.click(button="right", position={"x": 20, "y": 14})
+    page.wait_for_timeout(250)
+    result = panel.tell("lastMenu")
+    assert result == "2100", (result, page.get_by_role("menuitem").count(), panel.errors)
+    expect(page.get_by_role("menuitem")).to_have_count(0)
 
     # Close the editor with an unfinished edit. A new host window must not
     # inherit it, accept old messages, or lose the WebView's OLE drop target.
@@ -141,8 +166,17 @@ def run(panel, work, shots, scatter):
         return page.locator(f'[data-param="{key}"]')
 
     tab("Sequencer")
-    param("mode").locator("select").select_option("1")
-    param("voice").locator("select").select_option("2")
+    # One click must keep the list open past the keyboard hand-off timer.
+    page.wait_for_timeout(450)
+    assert panel.tell("enter") == "focus panel"
+    menu = param("mode").get_by_role("combobox")
+    menu.click()
+    page.wait_for_timeout(750)
+    expect(menu).to_have_attribute("aria-expanded", "true")
+    assert panel.tell("focus") == "focus panel"
+    page.locator('[data-choice="1"]').click()
+    chosen(param("mode"), "1")
+    pick(param("voice"), "2")
     length = param("length").locator("input")
     length.fill("7")
     length.press("Enter")
@@ -167,10 +201,18 @@ def run(panel, work, shots, scatter):
     grip.drag_to(page.locator("[data-fx=chorus]"))
     expect(page.locator("[data-fx]").first).to_have_attribute("data-fx", "chorus")
     clip = page.locator(".kr-protect")
+    protected = clip.get_attribute("aria-pressed")
     clip.click()
-    expect(clip).to_have_attribute("aria-pressed", "true")
+    expect(clip).to_have_attribute("aria-pressed", "false" if protected == "true" else "true")
     clip.click()
+    expect(clip).to_have_attribute("aria-pressed", protected)
     shot(panel, "distortion")
+    param("drive").locator(".kr-dial").click(button="right")
+    page.wait_for_timeout(250)
+    result = panel.tell("lastMenu")
+    assert result == "2282", (result, page.get_by_role("menuitem").count(), panel.errors)
+    expect(page.get_by_role("menuitem")).to_have_count(0)
+    panel.tell("toggleMenu")
     page.locator("[data-fx=eq] button").first.click()
     for i, shape, hz, direction in [(1, "3", 20, 1), (6, "4", 20000, -1)]:
         node = page.locator(f"[data-node='{i}']")
@@ -178,7 +220,7 @@ def run(panel, work, shots, scatter):
         x, y = bounds["x"] + bounds["width"]/2, bounds["y"] + bounds["height"]/2
         page.mouse.move(x, y)
         page.mouse.down()
-        expect(param(f"eq{i}Type").locator("select")).to_have_value(shape)
+        chosen(param(f"eq{i}Type"), shape)
         expect(param(f"eq{i}Gain")).to_have_count(0)
         freq = param(f"eq{i}Freq").locator("input")
         assert float(freq.input_value()) == hz
@@ -187,6 +229,13 @@ def run(panel, work, shots, scatter):
         page.mouse.move(x - direction * 15, y, steps=5)
         page.mouse.up()
         assert float(freq.input_value()) == hz
+        slope = param(f"eq{i}Slope")
+        chosen(slope, "1")
+        pick(slope, "0")
+        expect(param(f"eq{i}Q")).to_have_count(0)
+        pick(slope, "3")
+        chosen(slope, "3")
+        expect(param(f"eq{i}Q")).to_be_visible()
     node = page.locator("[data-node='3']")
     bounds = node.bounding_box()
     x, y = bounds["x"] + bounds["width"]/2, bounds["y"] + bounds["height"]/2
@@ -196,9 +245,18 @@ def run(panel, work, shots, scatter):
     page.mouse.up()
     assert float(param("eq3Gain").locator("input").input_value()) > 1
     shot(panel, "eq")
-    param("eq3Gain").locator("button").click()
+    # Use CSS pixels for hit targets even when the response plot widens.
+    point = node.locator(".kr-point")
+    diameter = point.bounding_box()["width"]
+    old_size = page.evaluate("({width: innerWidth, height: innerHeight})")
+    page.set_viewport_size({"width": 1600, "height": 900})
+    page.wait_for_timeout(150)
+    bounds = point.bounding_box()
+    assert abs(bounds["width"] - diameter) < 0.1 and abs(bounds["height"] - diameter) < 0.1
+    page.set_viewport_size(old_size)
+    param("eq3Gain").locator(".kr-dial").click(button="middle")
     row = page.locator("[data-route='0']")
-    row.locator("select").first.select_option("A")
+    pick(row, "A")
     row.get_by_role("button", name="±").click()
     row.locator('[aria-label=offset]').press("ArrowLeft")
     shot(panel, "modulation")
@@ -217,7 +275,7 @@ def run(panel, work, shots, scatter):
     decimate.locator(".kr-name").click()
     expect(param("decimateMix").locator("input")).to_have_value("35")
     tab("Modulation")
-    expect(page.locator("[data-route='1'] select").first).to_have_value("A")
+    chosen(page.locator("[data-route='1']"), "A")
     tab("Instrument")
 
     # Drop an instrument.
@@ -232,8 +290,8 @@ def run(panel, work, shots, scatter):
 
     # Dragging a bank with no rack clears all local edits from Glass.
     tab("Sequencer")
-    expect(param("mode").locator("select")).to_have_value("0")
-    expect(param("voice").locator("select")).to_have_value("0")
+    chosen(param("mode"), "0")
+    chosen(param("voice"), "0")
     expect(length).to_have_value("16")
     expect(page.locator("[data-step='1'] button")).to_have_attribute("aria-pressed", "true")
     tab("Effects")
@@ -292,6 +350,8 @@ def run(panel, work, shots, scatter):
     page.get_by_role("toolbar").get_by_role("button").nth(1).click()
     expect(preset).not_to_have_text(first)
     preset.click()
+    page.wait_for_timeout(600)
+    expect(page.get_by_role("listbox")).to_be_visible()
     page.get_by_role("option").first.click()
     expect(preset).to_have_text(first)
     box.click()
@@ -343,18 +403,18 @@ def run(panel, work, shots, scatter):
         if migrated:
             expect(page.locator("[data-control]")).to_have_count(5)
             tab("Sequencer")
-            expect(param("mode").locator("select")).to_have_value("1")
+            chosen(param("mode"), "1")
             tab("Effects")
             expect(page.locator("[data-fx]").first).to_have_attribute("data-fx", "chorus")
             for fx in ["drive", "eq", "chorus"]:
                 expect(page.locator(f"[data-fx={fx}] .kr-power")).to_have_attribute("aria-pressed", "true")
             page.locator("[data-fx=eq] .kr-power").click()
             tab("Sequencer")
-            param("mode").locator("select").select_option("0")
+            pick(param("mode"), "0")
             page.get_by_role("toolbar").get_by_role("button").last.click()
             expect(page.locator('[data-tab="Instrument"]')).to_have_attribute("data-active", "true")
             tab("Sequencer")
-            expect(param("mode").locator("select")).to_have_value("1")
+            chosen(param("mode"), "1")
             tab("Effects")
             expect(page.locator("[data-fx=eq] .kr-power")).to_have_attribute("aria-pressed", "true")
     panel.drag(work / "Glass.kotone")
@@ -362,12 +422,12 @@ def run(panel, work, shots, scatter):
 
     if migrated:
         tab("Sequencer")
-        expect(param("mode").locator("select")).to_have_value("0")
+        chosen(param("mode"), "0")
         tab("Instrument")
 
     # Move the control to an occupied slot. Both controls swap.
     names = page.locator("[data-control]").filter(has=page.get_by_role("button"))
-    badge = [names.nth(i).get_by_role("button") for i in range(2)]
+    badge = [names.nth(i).locator("[data-slot]") for i in range(2)]
     before = [b.inner_text() for b in badge]
     badge[0].click()
     dialog = page.get_by_role("dialog")
@@ -398,8 +458,8 @@ def run(panel, work, shots, scatter):
         page.locator("header").get_by_role("button").last.click()
         page.get_by_role("menuitemradio").nth(index).click()
         expect(page.get_by_role("menuitemradio")).to_have_count(0)
-        color = "rgb(31, 31, 31)" if name == "dark" else "rgb(250, 250, 250)"
-        expect(page.locator("header").locator("..")).to_have_css("background-color", color)
+        color = "rgb(24, 24, 23)" if name == "dark" else "rgb(241, 240, 236)"
+        expect(page.locator(".kr-app")).to_have_css("background-color", color)
         assert saved_theme() == index
         for file in ("D274", "LumeReed"):
             path = ROOT / f"build/dist/{file}.kotone"
@@ -420,7 +480,7 @@ def run(panel, work, shots, scatter):
     page.locator(".kr-clear").dblclick()
     expect(page.locator("[data-route]")).to_have_count(0)
     tab("Sequencer")
-    expect(param("mode").locator("select")).to_have_value("0")
+    chosen(param("mode"), "0")
     expect(length).to_have_value("16")
 
 
@@ -434,7 +494,7 @@ if __name__ == "__main__":
         with TemporaryDirectory(ignore_cleanup_errors=True) as tmp, sync_playwright() as p:
             folder = Path(tmp)
             for name in ("Glass", "Wire"):
-                shutil.copy(ROOT / f"build/dist/{name}.kotone", folder)
+                shutil.copy(Path(os.environ.get("KOTONE_TEST_BANKS", ROOT / "build/dist")) / f"{name}.kotone", folder)
             with Panel(p, folder) as panel:
                 run(panel, folder, args.shots, args.scatter.resolve())
     finally:
