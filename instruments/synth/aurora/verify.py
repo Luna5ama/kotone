@@ -15,6 +15,8 @@ from perform import KEYS, PARTS, RATE, db, level, render, setup
 from scipy.signal import resample_poly
 from voicings import PRESETS
 
+from plucks import PATCHES
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 from bank import read_bank, read_state
 from check_loudness import CHANNEL_DB, TARGET_LUFS
@@ -177,6 +179,51 @@ def layers(host, bank, index):
     return null
 
 
+def string_response(host, bank, index):
+    """Force an isolated note even when the pluck is optional in this preset."""
+    opts = dict.fromkeys(PARTS, 0)
+    opts.update(
+        pluck=100,
+        pluckDecay=100,
+        pluckBend=0,
+        pluckRise=2,
+        pluckTone=0,
+        motion=0,
+        kick=0,
+        width=100,
+    )
+    seq = note(69, 0, 0.73)
+
+    def pluck(**changes):
+        return render(host, isolate(bank, index, **(opts | changes)), index, seq, 1.0)
+
+    y = pluck()
+    early = zone(y, 0.005, 0.034)
+    body = zone(y, 0.047, 0.091)
+    tail = zone(y, 0.26, 0.32)
+    drop = relative(tail, early)
+    held = relative(body, early)
+    require(
+        -44 < drop < -14 and -19 < held < 0, f"Pluck decay {index + 1}: {drop}, {held}"
+    )
+    longer = pluck(pluckDecay=210)
+    require(relative(zone(longer, 0.26, 0.32), tail) > 8, "Pluck decay knob")
+    muted = pluck(pluck=0)
+    require(peak(muted) < -120, "Pluck mute")
+    for setting in (
+        {"pluckTone": -13},
+        {"pluckBend": 1.5},
+        {"pluckRise": 13},
+        {"pluckWidth": 0},
+    ):
+        altered = pluck(**setting)
+        require(
+            relative(zone(altered - y, 0, 0.040), early) > -31,
+            f"Pluck knob {index + 1}: {setting}",
+        )
+    return {"pluck_body_dbr": held, "pluck_tail_dbr": drop}
+
+
 def velocity(host, bank, index):
     # Compare notes starting with the same oscillator phases.
     levels = []
@@ -259,6 +306,12 @@ def stress(host, bank):
         lower=160,
         upper=160,
         rise=0.4,
+        pluck=160,
+        pluckTone=12,
+        pluckBend=4,
+        pluckDecay=360,
+        pluckWidth=160,
+        pluckRise=0.3,
     )
     high = ordered(
         [Message("pitchwheel", pitch=8191, time=0.025)]
@@ -281,10 +334,10 @@ def verify(vst, file, full):
     host = load_plugin(str(vst.resolve()))
     other = load_plugin(str(vst.resolve()))
     direct = bank["instrumentId"].endswith(".direct")
-    require(
-        [p["id"] for p in bank["presets"]] == [p.ident for p in PRESETS], "Preset IDs"
-    )
-    require(bank["defaultPreset"] == PRESETS[0].ident, "Default preset")
+    kit = bank["instrumentId"].endswith(".plucks")
+    ids = [p[1] for p in PATCHES] if kit else [p.ident for p in PRESETS]
+    require([p["id"] for p in bank["presets"]] == ids, "Preset IDs")
+    require(bank["defaultPreset"] == ids[0], "Default preset")
     report = {
         "sha256": sha256(file.read_bytes()).hexdigest(),
         "instrument": bank["instrumentId"],
@@ -300,8 +353,11 @@ def verify(vst, file, full):
         row = {"id": p["id"], "gain_db": p["outputGainDb"]}
         row.update(levels(host, bank, i, direct))
         row.update(recall(host, other, bank, i))
+        if kit:
+            require(row["phrase_true_peak_dbtp"] < 0, f"Pluck phrase peak {i + 1}")
         if full:
             row.update(space(host, bank, i))
+            row.update(string_response(host, bank, i))
             row.update(
                 layers_dbr=layers(host, bank, i), velocity_lufs=velocity(host, bank, i)
             )
@@ -313,7 +369,9 @@ def verify(vst, file, full):
         )
         report["presets"].append(row)
     if full:
-        report.update(controls=control_tests(host, bank), stress=stress(host, bank))
+        if not kit:
+            report.update(controls=control_tests(host, bank))
+        report.update(stress=stress(host, bank))
     return report
 
 

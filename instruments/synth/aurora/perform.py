@@ -23,7 +23,7 @@ PPQ = 960
 METER = pyloudnorm.Meter(RATE)
 KEYS = (73, 75, 78, 75, 73, 65, 77, 67, 71, 76, 67, 70, 76)
 TEMPOS = (128, 128, 98, 110, 127, 128, 128, 128, 128, 128, 175, 128, 175)
-PARTS = ("core", "unison", "upper", "lower", "strike", "noise")
+PARTS = ("core", "unison", "upper", "lower", "strike", "noise", "pluck")
 BEATS = (0, 0.125, 1 / 6, 0.25, 0.375, 1 / 3, 0.5, 0.75, 1, 1.5, 2, 4)
 
 

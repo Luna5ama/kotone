@@ -1,6 +1,6 @@
 # 极光 Aurora · Drop Leads
 
-`Leads/Aurora.kotone` 是一件可演奏的合成乐器。前 11 个预设是旋律主体，12 和 13 可另开一轨演奏应答。构建过程只用解析振荡器、手调参数和 Kotone 的效果架，无需参考录音或外部采样库。见[音色取舍与验证记录](#decisions-261226)。
+`Leads/Aurora.kotone` 是一件可演奏的合成乐器。前 11 个预设是旋律主体，12 和 13 可另开一轨演奏应答。构建过程只用解析振荡器、音色参数和 Kotone 的效果架，无需参考录音或外部采样库。R3 新增[带音高的拨音层](#pluck-controls)。见[起音验证](#pluck-261227)和[初版记录](#decisions-261226)。
 
 ## 演奏
 
@@ -22,9 +22,28 @@
 | 12 | Calling · Vowel | 66–74 | 120–180 ms 元音，配 08 使用 |
 | 13 | Synergy · Lift | 73–83 | 150–220 ms 上挑，配 11 使用 |
 
-六层可独立调到零。Core 管中心定音，Unison 管十二个侧向声部，Upper 和 Lower 管两个八度，Strike 管短音头，Noise 管随音高和力度变化的气声。Width 处理效果前的宽度，Detune 处理齐奏的音高分散，Air 调高次谐波。Attack 和 Release 控制直接声，混响衰减在效果页调整。
+七层可独立调到零。Core 管中心定音，Unison 管十二个侧向声部，Upper 和 Lower 管两个八度，Strike 管短音头，Noise 管随音高和力度变化的气声，Pluck 管可单独演奏的拨音。Width 处理效果前的宽度，Detune 处理齐奏的音高分散，Air 调高次谐波。Attack 管主体起音，Release 管松键后的直接声。混响衰减在效果页调整。
 
 Space 的出厂值为 100%。它同时调节延迟、混响与效果前的增益补偿。在出厂路由下设为 0 可去掉两种空间效果，保留启用的合唱、饱和和 EQ。若已手改效果页的基础混合量，路由会在新的基础上偏移。需要完全干净的分层时再旁路染色效果。与编曲同步的侧链留给工程。
+
+<a id="pluck-controls"></a>
+
+## 拨音与叠层
+
+从 07 的分离短音开始。将 Pluck 从 36% 拧到 0，再回到 36%。要只听拨音，把 Core、Unison、Upper、Lower、Strike 和 Noise 都调到 0，Space 先关掉。保持按键约半秒，能听到亮边先退，基音随后变轻。叠入原音前请从菜单重新选预设。
+
+| 旋钮 | 听感与操作 |
+|---|---|
+| Pluck | 拨音电平。0 静音，独立于短促的 Strike |
+| Pick | 拨音完全打开所需的毫秒数。10 的拨音用 7.1 ms 给滑入留出空间 |
+| Decay | 按住键时基音包络每衰减约 8.7 dB 所需的时间。二次以上的泛音收得更快 |
+| Tone | 改变拨音中高次谐波的起始电平。高音发刺时先减 2 到 4 dB |
+| Spread | 拨音的侧声道电平。总 Width 也会影响这一层 |
+| Scoop | 拨音起始弯音，单位为半音。正值向下落，负值向上滑。主体另用 Bend |
+
+02、03、04、07、08、09、10、11 默认开拨音。01、05、06、12、13 仍可手动打开。重叠连奏沿用前一声部的包络。需要每个音都重新拨弦时，给连续的音符留空隙，或把独立版放到第二轨。旧工程可能保存着内嵌音色或跟随文件时保留下来的旋钮值，重新选择 R3 的整套预设后才能听到完整的新默认值。
+
+可选的 `Aurora Plucks.kotone` 有六个复音预设。晨露、空竹、琥珀、银星、风铃和丝雨分别取 07、10、09、11、04、03 的拨音模型，衰减和空间专为独立演奏调整。另轨叠加时先关主库的 Pluck，副轨 Space 从 0 开始，音量从低位逐渐推上来。单独查看主库原有拨音时用上面的六层静音法。
 
 ## 构建和测试
 
@@ -37,12 +56,14 @@ $vst = 'C:/Program Files/Common Files/VST3/Kotone/Kotone.vst3'
 python -B "$src/build.py" --out $out
 python -B "$src/verify.py" $vst "$out/Aurora.kotone" "$out/levels.json" --full
 python -B "$src/perform.py" $vst "$out/Aurora.kotone" "$out/Audition"
+python -B "$src/build.py" --out "$out/plucks" --plucks
+python -B "$src/verify.py" $vst "$out/plucks/Aurora Plucks.kotone" "$out/plucks/report.json" --full
 python -B "$src/build.py" --out "$out/direct" --direct-20
 python -B "$src/verify.py" $vst "$out/direct/Aurora Direct.kotone" "$out/direct/levels.json" --full
 python -B "$src/build.py" --out "$out/portable" --wasm-only
 ```
 
-[build.py](build.py) 从 [voicings.py](voicings.py) 生成数值表并编译 [aurora.cpp](aurora.cpp)。乐器 ID 为 `music.aurora.drop-leads.20261226`，结构 ID 为 `aurora`。请保持现有旋钮顺序、预设 ID 和空间路由的语义 ID。发行入口只生成库内版。直出版使用独立 ID 后缀 `.direct`，每个预设的固定输出增益比库内版低 7.2 dB。
+[build.py](build.py) 从 [voicings.py](voicings.py) 生成数值表并编译 [aurora.cpp](aurora.cpp)。乐器 ID 为 `music.aurora.drop-leads.20261226`，结构 ID 为 `aurora`。请保持现有旋钮顺序、预设 ID 和空间路由的语义 ID。发行入口默认只生成库内版。独立拨音版使用 ID 后缀 `.plucks` 和单独的固定增益表。直出版使用独立 ID 后缀 `.direct`，每个预设的固定输出增益比库内版低 7.2 dB。
 
 [verify.py](verify.py) 在 48 kHz 立体声插件输出下用 MIDI 60、力度 100、持音 2 秒和尾音 1 秒校准。保留预设效果，使用[固定增益表](../../../tools/factory_levels.json)。库内版按通道衰减 5.2 dB 后的 −18 LUFS-I 检验，直出版按插件输出 −20 LUFS-I 检验。四倍过采样估算真峰值。`--full` 还覆盖效果路由、低电平分层回拼、不同力度、控制器、快速抢音和多采样率。发行分类和通道响度由[发行测试](../../../tests/release_build.py)与[全库响度测试](../../../tools/check_loudness.py)分别检查。
 
@@ -68,3 +89,14 @@ python -B "$src/build.py" --out "$out/portable" --wasm-only
 Aurora R2 修正了首版的 EQ 配置。09 和 10 的慢帧集中在松键后。单独旁路延迟、混响、高切和空闲段后，确认开销集中在无增益变化的滤波器。04、06、08、09、10 将前五段类型设为 Off，保留第六段的频点和启用状态。仅改预设参数，不改 DSP、混响长度或现有自动化。
 
 以 Windows 原生 VST3、48 kHz、512 帧、相同的十六次单音触发为例，10 的处理耗时第 99 百分位由 3.93 ms 降至 1.32 ms，09 由 2.78 ms 降至 1.20 ms。06、09、10 的音频逐样本相同。用 [perform.py](perform.py) 重新生成的 68 个文件与 R1 逐字节一致。最终版在本机用 256 帧弹单音、四音和弦未见超时，16 音压力测试出现过超时。结果与主机负载相关，设置建议见[构建和测试](#构建和测试)。
+
+
+<a id="pluck-261227"></a>
+
+## 2026-12-27 · R3 起音验证
+
+从 R2 的 `73221cc` 继续，保留原有乐器、预设 ID 及前 16 个控件的顺序和范围。新增六个控件放在 Wave 后。拨音为独立的三路相位振荡器，四组谐波分速衰减，亮的部分稍早散开。波表随音高生成。没有把第三方插件采样、旋律或外部资源放进音色。
+
+- 初稿的 07、09、10 都混了较强的拨音。短音里有些触键过满，力度变化后单纯提高 Strike 也很难保持拨音的长度。最终按波形组分别调谐波、接触时间、弯音和明暗，保留独立可关的 Pluck。06 在和弦里加层缺少稳定收益，保留 R2 设定。
+- 和弦、分离的音头和连奏分别测试。旧声部回归时恢复 R2 旋钮与固定增益并将 Pluck 设为 0，13 组短句逐样本一致。只关 Pluck 会继续保留新版其他参数。R3 七层在低电平、旁路效果时相加，主库各预设与总和的残差都低于 −136 dBr。
+- 两包均用固定增益校准，先测 MIDI 60，再在各自演奏音区比较力度。独立版的银星在短重音里一度出现采样间峰值，调低 Tone 并延长几毫秒的衰减后复测。使用方法见[拨音与叠层](#pluck-controls)。

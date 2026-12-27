@@ -1,5 +1,5 @@
 // Aurora. Each note starts from a harmonic envelope, never an audio sample.
-// Pitch anchor, unison, two octaves, attack and filtered air are
+// Pitch anchor, unison, two octaves, attack, filtered air and pluck are
 // separately playable layers.
 #include <cmath>
 
@@ -21,6 +21,12 @@ enum Param {
   Space, // drives the two send amounts and trim via the shared rack
   Level,
   Wave,
+  Pluck,
+  PluckDecay,
+  PluckTone,
+  PluckWidth,
+  PluckBend,
+  PluckRise,
   Count
 };
 constexpr int length = 512;
@@ -35,6 +41,9 @@ struct Tone {
       track[4]; // register correction for lower, second, mid and high partials
   float scoopMs, vowel, cluster, keyGain, diffusion;
   float attackTone[4]; // early core, octave, strike colour and slow opening
+};
+struct Pick {
+  float partial[6], edge, node, spread, settle;
 };
 struct Complex {
   float x, y;
@@ -126,6 +135,8 @@ float amplitude(const Tone &t, int h, float hz, float key, bool lower) {
 // The bass octave and its stereo component need different fundamental
 // weights. They are always controlled by the same Lower dial.
 constexpr int lowWings = Strike + 1, inner = lowWings + 1;
+constexpr int stringBody = inner + 1, stringEdge = stringBody + 1;
+static_assert(sizeof(picks) / sizeof(Pick) == toneCount);
 struct Table {
   Complex v[length + 3];
   void build(const Tone &t, int group, float key, float f, float sr) {
@@ -183,6 +194,38 @@ struct Table {
       spectrum[n] = {r - im * shelf, im + r * shelf};
       spectrum[length - n] = {r + im * shelf, -im + r * shelf};
     }
+    finish(spectrum);
+  }
+  // Four bands share two complex wavetables. A swept spectral envelope
+  // exposes the fundamental after the upper modes have died away. The
+  // contact point leaves a comb in the top octave of this short string.
+  void string(const Pick &p, bool top, float f, float sr) {
+    Complex spectrum[length]{};
+    float limit = .423f * sr;
+    for (int n = 1; n <= 42 && n * f < limit; ++n) {
+      float hz = n * f;
+      float amp = n <= 6 ? p.partial[n - 1]
+                         : p.edge * powf(6.f / n, 1.32f) *
+                               (.14f + .86f * fabsf(sinf(pi * p.node * n)));
+      float cutoff = hz / 9800.f;
+      amp *= (1.f - smooth((hz / limit - .81f) / .19f)) /
+             sqrtf(1.f + cutoff * cutoff * cutoff * cutoff);
+      float band = smooth((n - 2.f) / 5.f);
+      amp *= top ? band : 1.f - band;
+      float fast = top      ? smooth((n - 6.f) / 8.f)
+                   : n == 1 ? 0.f
+                   : n == 2 ? .68f
+                   : n == 3 ? .86f
+                            : 1.f;
+      float a = amp * (1 - fast), b = amp * fast;
+      float phase = .45f * sinf(n * p.node * tau) + .024f * n * sqrtf(float(n));
+      float r = .5f * sinf(phase), i = -.5f * cosf(phase);
+      spectrum[n] = {r * a - i * b, i * a + r * b};
+      spectrum[length - n] = {r * a + i * b, -i * a + r * b};
+    }
+    finish(spectrum);
+  }
+  void finish(Complex *spectrum) {
     inverse(spectrum);
     for (int n = 0; n < length + 3; ++n)
       v[n] = spectrum[(n + length - 1) & (length - 1)];
@@ -230,7 +273,7 @@ struct Pair {
 // Key-dependent cycles are immutable. Repeated notes can share them while
 // their phases, envelopes and pedal releases continue independently.
 struct Cycles {
-  Table wave[inner + 1];
+  Table wave[stringEdge + 1];
   int key, tone;
   float hz, sr;
 };
@@ -275,7 +318,45 @@ struct Drift {
     x[1] += delta[1];
   }
 };
+// The string rings independently of the main attack, even if Strike and
+// Noise are muted. Its own phase seed must not advance the other layers.
+struct StringVoice {
+  unsigned phase[3], brightPhase[3];
+  float body, pitch, settle;
+  void reset(const Pick &pick, unsigned seed, float sr) {
+    body = pitch = 1;
+    settle = fall(pick.settle, sr);
+    phase[0] = 0x32000000u + unsigned(int(.032f * scale * noise(seed)));
+    unsigned offset = unsigned(pick.spread * scale);
+    phase[1] = phase[0] + offset;
+    phase[2] = phase[0] - offset;
+    for (unsigned n = 0; n < 3; ++n)
+      brightPhase[n] = phase[n];
+  }
+  void add(const Table *waves, float step, unsigned stride, float spread,
+           float gain, float middle, float top, float tip, float &mid,
+           float &side) {
+    float part[3];
+    for (int n = 0; n < 3; ++n) {
+      unsigned pos = phase[n];
+      part[n] = waves[stringBody].read(pos, middle);
+      if (top > 1.e-6f)
+        part[n] += top * waves[stringEdge].read(brightPhase[n], tip);
+    }
+    // The brighter partials spread out faster than the pitched tail.
+    brightPhase[0] += stride * unsigned(step * 1.0021f);
+    brightPhase[1] += stride * unsigned(step * 1.0127f);
+    brightPhase[2] += stride * unsigned(step * .9903f);
+    phase[0] += stride * unsigned(step);
+    phase[1] += stride * unsigned(step * 1.0047f);
+    phase[2] += stride * unsigned(step * .9953f);
+    mid += gain * (.79f * part[0] + .24f * (part[1] + part[2]));
+    side += gain * spread * .55f * (part[1] - part[2]);
+  }
+};
+
 struct Voice {
+  StringVoice string;
   Drift drift;
   BreathFilter wind[2];
   float windG, windNorm, windLevel;
@@ -297,6 +378,7 @@ struct Voice {
     active = true;
     seed = 0xb50945d9u ^ (serial * 0x74bc1865u) ^
            (unsigned(index + 1) * 0x71942ebdu);
+    string.reset(picks[tone], seed ^ 0xa84151d7u, sr);
     freq = hz * scale / (sr * 2);
     velocity = powf(v / .78740157f, .82f);
     force = unit((v - .47f) * 2.1f);
@@ -383,6 +465,8 @@ struct Synth {
     c.sr = sr;
     for (int g = 0; g <= (tones[tone].cluster > 0 ? inner : lowWings); ++g)
       c.wave[g].build(tones[tone], g, float(key), hz, sr);
+    c.wave[stringBody].string(picks[tone], false, hz, sr);
+    c.wave[stringEdge].string(picks[tone], true, hz, sr);
     return index;
   }
   Decimator filter[2];
@@ -453,6 +537,12 @@ struct Synth {
     for (unsigned i = 0; i < frames; ++i) {
       for (int paramId = 0; paramId < Wave; ++paramId)
         param[paramId] += slew * (p[paramId] - param[paramId]);
+      for (int id = Pluck; id < Count; ++id)
+        param[id] += slew * (p[id] - param[id]);
+      float ring = fall(bounded(param[PluckDecay], 24, 360), sr);
+      float pickRise = 1000 * inv / bounded(param[PluckRise], .3f, 16);
+      float pickGain = param[Pluck] * .01f;
+      float colour = db(param[PluckTone]);
       rot += slew * (rotTarget - rot);
       wheel += slew * (wheelGoal - wheel);
       bend += quick * (bendGoal - bend);
@@ -552,6 +642,21 @@ struct Synth {
         // at the filter input without skipping oscillator phase increments.
         unsigned stride = second > 0 ? 1 : 2;
         float attackLevel = transient * sGain;
+        auto &string = a.string;
+        float decay = string.body, square = decay * decay;
+        bool ringing = decay > 1.e-6f && pickGain > 1.e-7f;
+        float pickStep = commonStep;
+        if (ringing && string.pitch > 0)
+          pickStep *= exp2f(param[PluckBend] * string.pitch *
+                            (.67f + .5f * a.force) / 12);
+        float spread = width * param[PluckWidth] * .01f;
+        float strength = pickGain * smooth((a.age + 1) * pickRise) * decay *
+                         (.61f + .58f * a.force) /
+                         sqrtf(1 + .38f * spread * spread);
+        float tint = (.58f + .63f * a.force) * colour;
+        float middle = sqrtf(tint) * decay;
+        float top = tint * square * a.damp;
+        float tip = square * decay;
         for (unsigned j = 0; j < 2; j += stride) {
           float mid = 0, side = 0, up = 0, upSide = 0, down = 0, downSide = 0;
           for (auto &osc : a.bed)
@@ -594,6 +699,9 @@ struct Synth {
           float split = tone * width *
                         ((uGain * side + highGain * upSide) * bloom +
                          lGain * .91f * lowScale * downSide);
+          if (ringing)
+            string.add(waves, pickStep, stride, spread, strength, middle, top,
+                       tip, main, split);
           a.last[0] = env * (main + split);
           a.last[1] = env * (main - split);
           // The first phase precedes the second by half a sample. Centre
@@ -603,6 +711,8 @@ struct Synth {
           l[j] += mix * a.last[0];
           r[j] += mix * a.last[1];
         }
+        string.body = decay < 1.e-7f ? 0 : decay * ring;
+        string.pitch = string.pitch < 1.e-8f ? 0 : string.pitch * string.settle;
         // Breath is aperiodic and always uses two independent noise samples.
         if (transient > .0001f) {
           for (int j = 0; j < 2; ++j) {

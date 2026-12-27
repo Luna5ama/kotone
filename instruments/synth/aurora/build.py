@@ -7,7 +7,9 @@ import sys
 from dataclasses import astuple
 from pathlib import Path
 
-from voicings import PRESETS
+from voicings import PICKS, PRESETS
+
+from plucks import separate
 
 ID = "music.aurora.drop-leads.20261226"
 SPACE = "music.aurora.space.mix.v1"
@@ -51,7 +53,7 @@ def controls():
         control(
             "strike",
             "音头  Strike",
-            "短促的拨音与气声。设为 0 可关掉音头层。",
+            "最短的触键和气声。Pluck 有独立的开关和衰减。",
             100,
             hi=200,
         ),
@@ -143,6 +145,56 @@ def controls():
             len(PRESETS),
             "",
             steps=[f"{i:02d}" for i in range(1, len(PRESETS) + 1)],
+        ),
+        control(
+            "pluck",
+            "拨音  Pluck",
+            "独立的带音高拨弦层，0 关闭。与 Strike 分开调节。",
+            0,
+        ),
+        control(
+            "pluckDecay",
+            "拨音衰减  Decay",
+            "按住时基音自然衰减约 8.7 dB 所用的时间，泛音先收。",
+            90,
+            24,
+            360,
+            "ms",
+            "log",
+        ),
+        control(
+            "pluckTone",
+            "拨音明暗  Tone",
+            "改变中高次泛音，保留拨音的基音。",
+            0,
+            -18,
+            12,
+            "dB",
+        ),
+        control(
+            "pluckWidth",
+            "拨音宽度  Spread",
+            "拨音两侧的电平。总宽度 Width 也会影响这一层。",
+            100,
+        ),
+        control(
+            "pluckBend",
+            "拨音弯音  Scoop",
+            "拨音起点相对落键音高的偏移，正值向下落，负值向上滑。",
+            0,
+            -4,
+            4,
+            "st",
+        ),
+        control(
+            "pluckRise",
+            "拨音起音  Pick",
+            "拨音从触键到打开的时间，和主体 Attack 分开。",
+            1.4,
+            0.3,
+            16,
+            "ms",
+            "log",
         ),
     ]
 
@@ -239,7 +291,7 @@ def rack(p):
 def manifest(direct_20=False):
     knobs, presets = controls(), []
     for index, p in enumerate(PRESETS, 1):
-        values = (*p.gains, *p.touch, 100, 100, 100, index)
+        values = (*p.gains, *p.touch, 100, 100, 100, index, *PICKS[p.ident].controls)
         presets.append(
             {
                 "id": p.ident,
@@ -291,6 +343,9 @@ def write_header(dest):
             or len(tone[-1]) != 4
         ):
             raise ValueError("Incomplete Aurora tone")
+    picks = [astuple(PICKS[p.ident])[:-1] for p in PRESETS]
+    if set(PICKS) != {p.ident for p in PRESETS} or any(len(p[0]) != 6 for p in picks):
+        raise ValueError("Incomplete Aurora pluck")
     roots = [
         (math.cos(math.tau * i / 512), math.sin(math.tau * i / 512)) for i in range(256)
     ]
@@ -309,13 +364,14 @@ def write_header(dest):
     fir = [x / sum(taps) for x in taps[:39:2]] + [0.5 / sum(taps)]
     dest.write_text(
         "constexpr Tone tones[] = " + literals(tones) + ";\n"
+        "constexpr Pick picks[] = " + literals(picks) + ";\n"
         "constexpr Complex roots[] = " + literals(roots) + ";\n"
         "constexpr float halfBand[] = " + literals(fir) + ";\n",
         encoding="ascii",
     )
 
 
-def build(out, wasm_only, direct_20=False):
+def build(out, wasm_only, direct_20=False, plucks=False):
     out.mkdir(exist_ok=True, parents=True)
     write_header(out / "Voicing.h")
     module = cpp_module(
@@ -326,17 +382,27 @@ def build(out, wasm_only, direct_20=False):
         False if wasm_only else None,
     )
     name = "Aurora Direct.kotone" if direct_20 else "Aurora.kotone"
-    pack(manifest(direct_20), {"aurora": module}, out / name)
+    data = manifest(direct_20)
+    if plucks:
+        name = "Aurora Plucks.kotone"
+        data = apply_levels(separate(data, rack))
+    pack(data, {"aurora": module}, out / name)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--wasm-only", action="store_true")
-    parser.add_argument(
+    edition = parser.add_mutually_exclusive_group()
+    edition.add_argument(
+        "--plucks",
+        action="store_true",
+        help="Build the optional polyphonic pluck bank for separate layering",
+    )
+    edition.add_argument(
         "--direct-20",
         action="store_true",
         help="Build the separate -20 LUFS-I direct output edition",
     )
     args = parser.parse_args()
-    build(args.out, args.wasm_only, args.direct_20)
+    build(args.out, args.wasm_only, args.direct_20, args.plucks)

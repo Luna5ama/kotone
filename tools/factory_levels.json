@@ -133,18 +133,26 @@
     "straight": 14.519,
     "reply": 22.356
   },
+  "music.aurora.drop-leads.20261226.plucks": {
+    "dew": 23.732,
+    "reed": 27.17,
+    "amber": 27.882,
+    "spark": 24.614,
+    "chime": 22.764,
+    "velvet": 25.018
+  },
   "music.aurora.drop-leads.20261226": {
-    "hanging-on": 7.432,
-    "remember": 10.466,
-    "pushed-down": 10.414,
-    "ignite": 11.876,
-    "limitless": 8.311,
+    "hanging-on": 7.2,
+    "remember": 10.344,
+    "pushed-down": 10.272,
+    "ignite": 11.398,
+    "limitless": 8.126,
     "alive": 8.853,
-    "candyland": 11.116,
-    "calling": 12.913,
-    "melomania": 9.218,
-    "puzzle": 12.251,
-    "synergy": 9.383,
+    "candyland": 11.95,
+    "calling": 12.098,
+    "melomania": 9.23,
+    "puzzle": 12.884,
+    "synergy": 9.784,
     "calling-vowel": 6.678,
     "synergy-lift": 1.978
   }
