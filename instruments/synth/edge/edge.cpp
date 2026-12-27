@@ -18,8 +18,9 @@ constexpr float levels[] = {1,     .85f,  .373f, .36f,  .231f, .248f,
                             .173f, .177f, .133f, .127f, .11f,  .117f,
                             .091f, .085f, .075f, .068f};
 float clamp(float x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
+constexpr int maxPartials = 256;
 struct Voice {
-  float phase[count], step[count], amp[64], tilt[64];
+  float phase[count], step[count], amp[maxPartials], tilt[maxPartials];
   float age, velocity, release, bend, bendDecay, pluck, pluckDecay, hard;
   int key, n;
   bool up;
@@ -38,10 +39,10 @@ struct Voice {
       phase[j] = seed[j];
       step[j] = f / sr * exp2f(cents[j] * p[5] / 1200);
     }
-    // Base bandwidth. The playback loop also tapers partials during bends.
-    const float top = fminf(20200.f, .43f * sr);
+    // Leave the upper taper to the pitch-aware anti-alias guard below.
+    const float top = .47f * sr;
     n = 0;
-    for (int i = 0; i < 64; i++) {
+    for (int i = 0; i < maxPartials; i++) {
       float h = i + 1, hz = h * f;
       if (hz >= top)
         break;
@@ -51,12 +52,8 @@ struct Voice {
         a *= 1 - .13f * hard;
       if (i == 1)
         a *= 1 + .24f * hard;
-      // Extend the slope through the missing codec band, with a gentle top
-      // taper.
       a *= powf(f / 554.365f, .72f * clamp((h - 2) / 5));
       a *= 1 + .26f * clamp((hz - 1000) / 1050) * clamp((12600 - hz) / 5200);
-      a *= 1 - .18f * clamp((hz - 13400) / 3900);
-      a *= clamp((top - hz) / 3200);
       float air = clamp((hz - 5300) / 7600);
       amp[i] = a * (1 - air);
       tilt[i] = a * air;
@@ -102,7 +99,7 @@ extern "C" void kotone_v1(Synth *s, float *left, float *right, unsigned frames,
       float edge = p[4] * (1 + .23f * a.pluck);
       // Compute the spectrum once per sample, shared by all oscillators.
       // .47 leaves room for the highest detuned oscillator at maximum spread.
-      float spectrum[64];
+      float spectrum[maxPartials];
       float base = a.step[0] * pitch;
       for (int h = 0; h < a.n; h++)
         spectrum[h] =

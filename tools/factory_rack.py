@@ -86,7 +86,7 @@ def configure(data, name):
             )
             gain = (1 + 0.01 * chorus) * (1 if fat else 1.25)
         elif name == "Edge":
-            delay(take("echo"), 7, 27, 35, 5600)
+            delay(take("echo"), 7, 27, 35, 20000)
         elif name == "Ricochet":
             params.update(voice=2 if take("10") else 0, glide=take("11"))
             delay(take("8"), 6, 34, 140, 5800)
