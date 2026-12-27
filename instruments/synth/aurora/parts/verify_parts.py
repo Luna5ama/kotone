@@ -69,7 +69,9 @@ def dynamics(host, bank, part):
     y = [play(host, bank, note(key, 0, .38, v), .9) for v in (62, 100, 124)]
     levels = [pe.level(x) + CHANNEL_DB for x in y]
     require(np.all(np.diff(levels) > .15), f"Velocity {part.code} {levels}")
-    return {"velocity_lufs": levels, "hard_dbtp": ve.true_peak(y[-1])}
+    peak = ve.true_peak(y[-1])
+    require(peak < 0, f"Strong note {part.code} {peak} dBTP")
+    return {"velocity_lufs": levels, "hard_dbtp": peak}
 
 
 def route(host, bank, part, trim):
@@ -116,6 +118,7 @@ def knobs(host, bank, part):
         bound = c["max"] if c["default"] < .5 * (c["min"] + c["max"]) else c["min"]
         y = play(host, bank, probe, 1.375, **{name: bound})
         changed[name] = ve.relative(y - ref, ref)
+        require(changed[name] > -80, f"Inactive control {part.code} {name}")
     return {"control_delta_dbr": changed}
 
 
@@ -128,6 +131,7 @@ def test(host, other, path, part, levels, *, full):
     data["channel_peak_dbfs"] = data["peak_dbfs"] + CHANNEL_DB
     data["channel_true_peak_dbtp"] = data["true_peak_dbtp"] + CHANNEL_DB
     data.update(ve.recall(host, other, bank, 0))
+    require(data["phrase_true_peak_dbtp"] < 0, f"Phrase peak {part.code}")
     if full:
         data.update(dynamics(host, bank, part))
         data.update(route(host, bank, part, levels["stack"]))
