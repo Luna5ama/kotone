@@ -562,7 +562,7 @@ function App({ state, values, error, setError, busy, setBusy, set, exported }) {
     send("preset", { rev, index });
   };
   const step = (by) => choose((preset + by + presets.length) % presets.length);
-  const restore = () => controls.forEach((c) => set(c.slot, c.default));
+  const restore = () => choose(preset);
 
   let source = t("Built-in sound. Drop a .kotone file here to replace it.");
   if (state.source === "file") source = t("Following {0}", fileName(state.path));

@@ -219,6 +219,19 @@ def run(panel, work, shots, scatter):
     expect(source).to_have_attribute("data-source", "file")
     expect(source).to_contain_text("Wire.kotone")
 
+    # Dragging a bank with no rack clears all local edits from Glass.
+    tab("Sequencer")
+    expect(param("mode").locator("select")).to_have_value("0")
+    expect(param("voice").locator("select")).to_have_value("0")
+    expect(length).to_have_value("16")
+    expect(page.locator("[data-step='1'] button")).to_have_attribute("aria-pressed", "true")
+    tab("Effects")
+    expect(page.locator("[data-fx]").first).to_have_attribute("data-fx", "drive")
+    expect(page.locator(".kr-power[aria-pressed=true]")).to_have_count(0)
+    tab("Modulation")
+    expect(page.locator("[data-route]")).to_have_count(0)
+    tab("Instrument")
+
     # The same through OLE, inside a host window that accepts files as well.
     copy = work / "玻璃 Glass.kotone"
     shutil.copyfile(work / "Glass.kotone", copy)
@@ -324,6 +337,15 @@ def run(panel, work, shots, scatter):
             expect(page.locator("[data-fx]").first).to_have_attribute("data-fx", "chorus")
             for fx in ["drive", "eq", "chorus"]:
                 expect(page.locator(f"[data-fx={fx}] .kr-power")).to_have_attribute("aria-pressed", "true")
+            page.locator("[data-fx=eq] .kr-power").click()
+            tab("Sequencer")
+            param("mode").locator("select").select_option("0")
+            page.get_by_role("toolbar").get_by_role("button").last.click()
+            expect(page.locator('[data-tab="Instrument"]')).to_have_attribute("data-active", "true")
+            tab("Sequencer")
+            expect(param("mode").locator("select")).to_have_value("1")
+            tab("Effects")
+            expect(page.locator("[data-fx=eq] .kr-power")).to_have_attribute("aria-pressed", "true")
     panel.drag(work / "Glass.kotone")
     expect(source).to_contain_text("Glass.kotone")
 

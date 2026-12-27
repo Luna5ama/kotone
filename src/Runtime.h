@@ -324,13 +324,15 @@ struct Runtime {
     if (code)
       state = std::make_unique<Arena>();
     rack.prepare(prev ? prev->rack.sampleRate : 48000);
-    rack.settings.publish(
-        selected.contains("rack") && !follow ? selected.at("rack")
-        : prev && (follow ||
-                   !prev->pack.at("presets").at(prev->preset).contains("rack"))
-            ? prev->rack.settings.save()
-            : Json::object(),
-        controls);
+    // A preset without a rack means a dry, polyphonic patch. Preserve live
+    // edits only on an automatic refresh of the same unchanged rack.
+    auto settings = selected.value("rack", Json::object());
+    if (follow && prev) {
+      auto &before = prev->pack.at("presets").at(prev->preset);
+      if (settings == before.value("rack", Json::object()))
+        settings = prev->rack.settings.save();
+    }
+    rack.settings.publish(settings, controls);
   }
   void play(float *l, float *r, unsigned frames, float rate, int key = -1,
             float vel = 0) {

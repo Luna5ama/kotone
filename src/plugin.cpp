@@ -414,8 +414,8 @@ const clap_plugin_state_t state = {
           require(v >= 0 && v <= 1);
           rt->values[i] = v;
         }
-        auto &preset = rt->pack.at("presets").at(rt->preset);
-        rt->rack.settings.publish(snap.value("rack", preset.value("rack", Json::object())), rt->controls);
+        if (snap.contains("rack"))
+          rt->rack.settings.publish(snap.at("rack"), rt->controls);
         s->install(std::move(rt));
         s->source.clear();
         s->origin = "project";

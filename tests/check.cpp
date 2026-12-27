@@ -270,9 +270,33 @@ int main(int argc, char **argv) try {
     assert(s->current->rack.settings.save() == patch);
   }
   tell({{"type", "preset"}, {"index", 1}});
-  assert(s->current->rack.settings.save() == patch);
-  tell({{"type", "rack"}, {"rack", Json::object()}});
+  assert(s->current->rack.settings.save() == Json::object());
   assert(s->current->preset == 1);
+  // No previous pattern, voice, steps, routes or effects may reach the next
+  // sound. Check audio as well as the state that the panel receives.
+  auto compareDry = [&] {
+    auto clean = std::make_unique<Runtime>();
+    clean->prepare(s->current->bank(), s->current->preset, {});
+    float a[500], b[500];
+    for (auto *rt : {clean.get(), s->current.get()}) {
+      rt->play(left, right, 0, 48000, 60, .8f);
+      rt->play(left, right, 0, 48000, 67, .7f);
+    }
+    clean->play(a, b, 500, 48000);
+    s->current->play(left, right, 500, 48000);
+    assert(s->current->rack.cursor == -1);
+    for (int i = 0; i < 500; ++i)
+      assert(a[i] == left[i] && b[i] == right[i]);
+  };
+  compareDry();
+  auto customized = s->current->bank();
+  customized.manifest["presets"][0]["rack"] = patch;
+  customized.manifest["presets"][1]["rack"] = {{"params", {{"voice", 2}}}};
+  s->change(std::move(customized), 0);
+  assert(s->current->rack.settings.save() == patch);
+  tell({{"type", "preset"}, {"index", 1}});
+  assert(s->current->rack.settings.save() ==
+         s->current->pack["presets"][1]["rack"]);
   set(0, .5);
   assert(s->current->values[0] == .5);
   // One gesture per edited slot, ordered across both words. Multiple edits
@@ -299,14 +323,27 @@ int main(int argc, char **argv) try {
   s->panel->handle(
       {{"type", "set"}, {"rev", s->rev - 1}, {"slot", 0}, {"value", .9}});
   assert(s->current->values[0] == .5);
+  tell({{"type", "rack"}, {"rack", patch}});
   tell({{"type", "load"}, {"path", "Wire.kotone"}});
+  assert(s->current->rack.settings.save() == Json::object());
+  compareDry();
   assert(s->error.is_null() && s->origin == "file" &&
          s->current->controls[0].slot == 3 &&
          s->current->controls[1].slot == 0);
   set(3, .5);
+  tell({{"type", "rack"}, {"rack", patch}});
   s->stamp = {};
   assert(s->follow() && s->error.is_null() && !s->follow());
   assert(s->current->values[3] == .5 && s->current->controls[0].slot == 3);
+  assert(s->current->rack.settings.save() == patch);
+  auto updated = s->current->bank();
+  auto &entry = updated.manifest["presets"][s->current->preset];
+  entry["rack"] = {{"enabled", {{"chorus", true}}}};
+  s->change(updated, s->current->preset, true);
+  assert(s->current->rack.settings.save() == entry["rack"]);
+  entry.erase("rack");
+  s->change(updated, s->current->preset, true);
+  assert(s->current->rack.settings.save() == Json::object());
   auto saved = s->current->snapshot();
   assert(saved.starts_with("PK"));
   Json settings;

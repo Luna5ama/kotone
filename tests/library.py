@@ -47,6 +47,28 @@ def verify(package):
             search.fill("glass")
             dialog.get_by_role("button", name=re.compile("Glass FM")).click()
             expect(page.locator("h1")).to_have_text("Glass FM", timeout=15000)
+            # Glass and Wire both omit the rack. A manually edited patch must
+            # not survive opening Wire, even when no new rack is supplied.
+            page.locator('[data-tab="Sequencer"]').click()
+            pattern = page.locator('[data-param="mode"] select')
+            voice = page.locator('[data-param="voice"] select')
+            pattern.select_option("1")
+            voice.select_option("2")
+            page.locator('[data-tab="Effects"]').click()
+            page.locator("[data-fx=delay] .kr-power").click()
+            library.click()
+            search.fill("WIRE")
+            timber.click()
+            expect(page.locator("h1")).to_contain_text("Timber")
+            page.locator('[data-tab="Sequencer"]').click()
+            expect(pattern).to_have_value("0")
+            expect(voice).to_have_value("0")
+            page.locator('[data-tab="Effects"]').click()
+            expect(page.locator(".kr-power[aria-pressed=true]")).to_have_count(0)
+            library.click()
+            search.fill("glass")
+            dialog.get_by_role("button", name=re.compile("Glass FM")).click()
+            expect(page.locator("h1")).to_have_text("Glass FM")
             # Unindexed legacy banks remain accessible. Failure keeps the sound.
             legacy = work / "Instruments/Legacy.kotone"
             shutil.copy(work / "Instruments/Plucks/Wire.kotone", legacy)
