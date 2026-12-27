@@ -1,6 +1,7 @@
 // Panel strings. English keys double as the fallback language.
 const zh = {
   "Add modulation": "添加调制",
+  "Reset to default": "恢复默认值",
   Category: "分类",
   Library: "音色库",
   "Search instruments": "搜索音色",

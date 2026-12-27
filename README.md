@@ -2,7 +2,7 @@
 
 Kotone 让同一件合成乐器在 Windows VST3 和浏览器里演奏。一个 `.kotone` 文件包含算法、控件和预设。每种合成结构都带有 WebAssembly，也能附带不同平台的 LLVM Bitcode。
 
-- **在 DAW 中演奏**　[Windows x64 插件](docs/preview.md) 采用 Fluent UI 面板，点「音色库」按分类浏览、搜索并切换随附音色，也可拖入 `.kotone`。在[共用面板](docs/preview.md#共用序列调制和效果)编辑琶音、滑奏和调制，拖动重排五种效果。插件优先使用本机 Bitcode。没有匹配模块或 LLVM 不可用时，插件用内置的 Wasmtime 演奏。详见[后端选择与旧工程兼容](docs/runtime.md)。
+- **在 DAW 中演奏**　[Windows x64 插件](docs/preview.md) 采用 Fluent UI 面板，点「音色库」按分类浏览、搜索并切换随附音色，也可拖入 `.kotone`。在[共用面板](docs/preview.md#共用序列调制和效果)编辑琶音、滑奏和调制，拖动重排六种效果。插件优先使用本机 Bitcode。没有匹配模块或 LLVM 不可用时，插件用内置的 Wasmtime 演奏。详见[后端选择与旧工程兼容](docs/runtime.md)。
 - **在浏览器中试听**　[网页版播放器](docs/web.md) 默认用 F308 演奏约 1 分 47 秒的《钟》短版，曲库中可选完整版。支持 3D 悬浮键盘、钢琴卷帘、Web MIDI 录制、本地文件和 MIDI 导出。音频由本机的 Wasm 与 AudioWorklet 实时合成，也可以单独使用[合成引擎](docs/web.md#接入现有页面)。
 - **设计乐器**　[工具链与 ABI](docs/build.md) 说明如何编译 C++ 或 Rust、打包多个目标、导出预设和验证音频。[设计说明](docs/design.md) 记录自动化、文件跟随和工程快照的约定。
 

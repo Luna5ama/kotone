@@ -201,7 +201,10 @@ def build_banks(entries, work, dest):
                         f"Duplicate {identity} in {entry} and {index_map[identity]}"
                     )
                 index_map[identity] = entry
-            category = CATEGORIES.get(file.stem, "Other")
+            if key.startswith("music.aurora.parts."):
+                category = "Plucks" if key.endswith(".pluck") else "Leads"
+            else:
+                category = CATEGORIES.get(file.stem, "Other")
             folder = dest / category
             folder.mkdir(exist_ok=True)
             bank = read_bank(file)

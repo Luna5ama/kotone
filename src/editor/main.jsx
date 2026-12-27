@@ -19,7 +19,6 @@ import {
   Menu,
   MenuDivider,
   MenuGroupHeader,
-  MenuItem,
   MenuItemRadio,
   MenuList,
   MenuPopover,
@@ -52,7 +51,7 @@ import {
   ArrowDownloadRegular,
   ArrowExportRegular,
   ArrowResetRegular,
-  ArrowSwapRegular,
+  AddRegular,
   ChevronLeftRegular,
   ChevronRightRegular,
   DismissRegular,
@@ -63,6 +62,7 @@ import {
   MoreHorizontalRegular,
 } from "@fluentui/react-icons";
 import { Studio } from "./Rack.jsx";
+import { ParameterMenus, useParamActions, menuPending } from "./Interaction.jsx";
 import { t } from "./text.js";
 
 const Slots = 128;
@@ -90,12 +90,16 @@ function format(c, v) {
 
 // The DAW takes typing-keyboard notes and the space bar. Hand focus back after
 // each mouse action, except while a text box, menu, list or dialog needs keys.
+let focusTimer;
+const cancelRelease = () => clearTimeout(focusTimer);
 function releaseFocus() {
+  cancelRelease();
   const opened = session;
-  setTimeout(() => {
-    if (!opened || session !== opened) return;
-    const typing = document.activeElement?.matches("input:not([type=range])");
-    if (!typing && !document.querySelector("[role=menu],[role=listbox],[role=dialog]")) send("release");
+  focusTimer = setTimeout(() => {
+    if (!opened || session !== opened || menuPending()) return;
+    const typing = document.activeElement?.matches("input:not([type=range]),textarea,select,[contenteditable=true]");
+    if (!typing && !document.querySelector('[role=menu],[role=listbox],[role=dialog],[aria-expanded="true"]'))
+      send("release");
   }, 300);
 }
 
@@ -304,14 +308,20 @@ const ControlCard = memo(function ControlCard({ control: c, value, set, rebind, 
   const reset = () => set(c.slot, c.default);
   const last = c.steps.length - 1;
   const local = c.slot >= Slots;
+  const add = () => link("@" + c.identity);
+  const actions = useParamActions({
+    target: local ? null : { slot: c.slot }, reset, link: add, rebind: () => rebind(c),
+  });
   return (
-    <Menu openOnContext>
-      <MenuTrigger disableButtonEnhancement>
-        <Card className={s.card} data-control={c.id}>
+        <Card className={s.card} data-control={c.id} {...actions}>
           <div className={s.row}>
             <Body1Strong id={id} className={mergeClasses(s.name, s.clip)} title={c.name}>
               {c.name}
             </Body1Strong>
+            <Tooltip relationship="label" content={t("Add modulation")}>
+              <Button className="kr-card-link" size="small" appearance="subtle" icon={<AddRegular />}
+                data-linked={!!modulated} onClick={add} />
+            </Tooltip>
             {last > 0 ? (
               <Body1Strong className={s.chosen} data-value>
                 {format(c, value)}
@@ -325,7 +335,7 @@ const ControlCard = memo(function ControlCard({ control: c, value, set, rebind, 
                 local ? t("Not exposed to the DAW") : t("DAW parameter {0}. Select to change.", slotName(c.slot))
               }
             >
-              <Button className={s.slot} size="small" appearance="subtle" onClick={() => rebind(c)}>
+              <Button className={s.slot} data-slot={c.slot} size="small" appearance="subtle" onClick={() => rebind(c)}>
                 {local ? t("Local") : slotName(c.slot)}
               </Button>
             </Tooltip>
@@ -360,19 +370,6 @@ const ControlCard = memo(function ControlCard({ control: c, value, set, rebind, 
           {modulated && <span className="kr-meter" data-meter={"@" + c.identity} />}
           <Caption1 className={s.subtle}>{c.description}</Caption1>
         </Card>
-      </MenuTrigger>
-      <MenuPopover>
-        <MenuList>
-          <MenuItem icon={<ArrowResetRegular />} onClick={reset}>
-            {t("Restore preset value")}
-          </MenuItem>
-          <MenuItem icon={<ArrowSwapRegular />} onClick={() => rebind(c)}>
-            {t("Change parameter slot…")}
-          </MenuItem>
-          <MenuItem onClick={() => link("@" + c.identity)}>{t("Add modulation")}</MenuItem>
-        </MenuList>
-      </MenuPopover>
-    </Menu>
   );
 });
 
@@ -647,7 +644,8 @@ function App({ state, values, error, setError, busy, setBusy, set, exported }) {
         </Toolbar>
       </div>
       {error && <ErrorBar error={error} onDismiss={() => setError(null)} />}
-      <Studio key={rev} state={state} send={send} scroll={s.scroll}>
+      <ParameterMenus key={rev} state={state} send={send} releaseFocus={releaseFocus}>
+      <Studio state={state} send={send} scroll={s.scroll}>
         {(link, routes) => (
           <div className={s.grid}>
             {controls.map((c) => (
@@ -657,6 +655,7 @@ function App({ state, values, error, setError, busy, setBusy, set, exported }) {
           </div>
         )}
       </Studio>
+      </ParameterMenus>
       {library && (
         <Library onClose={() => setLibrary(false)} onSelect={(item) => {
           setLibrary(false);
@@ -707,6 +706,7 @@ function Root() {
   useEffect(() => {
     const receive = ({ data }) => {
       if (data.type === "park") {
+        cancelRelease();
         session = 0;
         setBusy(null);
         setExported(null);
@@ -730,7 +730,12 @@ function Root() {
       }
     };
     bridge.addEventListener("message", receive);
-    document.addEventListener("pointerup", releaseFocus);
+    document.addEventListener("pointerdown", cancelRelease, true);
+    document.addEventListener("pointerup", releaseFocus, true);
+    document.addEventListener("keydown", cancelRelease, true);
+    document.addEventListener("keyup", (e) => {
+      if (e.key === "Escape" || e.key === "Enter") releaseFocus();
+    }, true);
     document.addEventListener("contextmenu", (e) => e.preventDefault());
     send("ready");
   }, []);

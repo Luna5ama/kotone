@@ -27,8 +27,19 @@ enum Param {
   PluckWidth,
   PluckBend,
   PluckRise,
+#ifdef AURORA_PART
+  Damping,
+#endif
   Count
 };
+#ifdef AURORA_PART
+// Each stand-alone instrument has its own control order and oscillator set.
+// These constants also prune unused tables and per-sample oscillators.
+#include "Part.h"
+#else
+constexpr bool hasMain = true, hasUpper = true, hasLower = true, hasPick = true;
+constexpr unsigned seedOffset = 0;
+#endif
 constexpr int length = 512;
 constexpr float pi = 3.14159265358979f;
 constexpr float tau = 2 * pi;
@@ -219,6 +230,11 @@ struct Table {
                             : 1.f;
       float a = amp * (1 - fast), b = amp * fast;
       float phase = .45f * sinf(n * p.node * tau) + .024f * n * sqrtf(float(n));
+#ifdef AURORA_PART
+      // Distribute the contact energy through the first cycle instead of
+      // aligning the higher partials at one very narrow peak.
+      phase += dispersion * n * (n - 1) + scatter * sinf(1.827f * (n - 1));
+#endif
       float r = .5f * sinf(phase), i = -.5f * cosf(phase);
       spectrum[n] = {r * a - i * b, i * a + r * b};
       spectrum[length - n] = {r * a + i * b, -i * a + r * b};
@@ -322,9 +338,9 @@ struct Drift {
 // Noise are muted. Its own phase seed must not advance the other layers.
 struct StringVoice {
   unsigned phase[3], brightPhase[3];
-  float body, pitch, settle;
+  float body, pitch, settle, colour;
   void reset(const Pick &pick, unsigned seed, float sr) {
-    body = pitch = 1;
+    body = pitch = colour = 1;
     settle = fall(pick.settle, sr);
     phase[0] = 0x32000000u + unsigned(int(.032f * scale * noise(seed)));
     unsigned offset = unsigned(pick.spread * scale);
@@ -377,7 +393,7 @@ struct Voice {
     up = waiting = false;
     active = true;
     seed = 0xb50945d9u ^ (serial * 0x74bc1865u) ^
-           (unsigned(index + 1) * 0x71942ebdu);
+           (unsigned(index + 1 + seedOffset) * 0x71942ebdu);
     string.reset(picks[tone], seed ^ 0xa84151d7u, sr);
     freq = hz * scale / (sr * 2);
     velocity = powf(v / .78740157f, .82f);
@@ -463,10 +479,26 @@ struct Synth {
     c.tone = tone;
     c.hz = hz;
     c.sr = sr;
-    for (int g = 0; g <= (tones[tone].cluster > 0 ? inner : lowWings); ++g)
+    auto build = [&](int g) {
       c.wave[g].build(tones[tone], g, float(key), hz, sr);
-    c.wave[stringBody].string(picks[tone], false, hz, sr);
-    c.wave[stringEdge].string(picks[tone], true, hz, sr);
+    };
+    if constexpr (hasMain) {
+      build(Core);
+      build(Unison);
+      build(Strike);
+      if (tones[tone].cluster > 0)
+        build(inner);
+    }
+    if constexpr (hasUpper)
+      build(Upper);
+    if constexpr (hasLower) {
+      build(Lower);
+      build(lowWings);
+    }
+    if constexpr (hasPick) {
+      c.wave[stringBody].string(picks[tone], false, hz, sr);
+      c.wave[stringEdge].string(picks[tone], true, hz, sr);
+    }
     return index;
   }
   Decimator filter[2];
@@ -540,6 +572,12 @@ struct Synth {
       for (int id = Pluck; id < Count; ++id)
         param[id] += slew * (p[id] - param[id]);
       float ring = fall(bounded(param[PluckDecay], 24, 360), sr);
+#ifdef AURORA_PART
+      // Let the high modes of a pluck close independently of the string.
+      float colourFall = fall(bounded(param[PluckDecay], 24, 360) *
+                                  bounded(param[Damping], 30, 220) * .01f,
+                              sr);
+#endif
       float pickRise = 1000 * inv / bounded(param[PluckRise], .3f, 16);
       float pickGain = param[Pluck] * .01f;
       float colour = db(param[PluckTone]);
@@ -644,7 +682,13 @@ struct Synth {
         float attackLevel = transient * sGain;
         auto &string = a.string;
         float decay = string.body, square = decay * decay;
-        bool ringing = decay > 1.e-6f && pickGain > 1.e-7f;
+        bool ringing = hasPick && decay > 1.e-6f && pickGain > 1.e-7f;
+        if constexpr (hasPick && !hasMain && !hasLower && !hasUpper) {
+          if (decay <= 1.e-6f) {
+            a.active = false;
+            continue;
+          }
+        }
         float pickStep = commonStep;
         if (ringing && string.pitch > 0)
           pickStep *= exp2f(param[PluckBend] * string.pitch *
@@ -657,20 +701,31 @@ struct Synth {
         float middle = sqrtf(tint) * decay;
         float top = tint * square * a.damp;
         float tip = square * decay;
+#ifdef AURORA_PART
+        if constexpr (hasPick) {
+          // The soundboard builds up while the short contact modes fade.
+          strength *= 1.f + bloomGain * (1.f - square * square);
+          middle = sqrtf(tint) * string.colour;
+          top = tint * string.colour * string.colour * a.damp;
+          tip = string.colour * string.colour * string.colour;
+          string.colour = string.colour < 1.e-7f ? 0 : string.colour * colourFall;
+        }
+#endif
         for (unsigned j = 0; j < 2; j += stride) {
           float mid = 0, side = 0, up = 0, upSide = 0, down = 0, downSide = 0;
-          for (auto &osc : a.bed)
-            osc.run(waves[Unison], wingStep * (1.f + osc.pan * drift0), det,
-                    bright, mid, side, stride);
+          if constexpr (hasMain)
+            for (auto &osc : a.bed)
+              osc.run(waves[Unison], wingStep * (1.f + osc.pan * drift0), det,
+                      bright, mid, side, stride);
           // If the upper oscillator has no partial below the table limit,
           // skip it entirely. Its pitch increment at 22.05 kHz could also
           // exceed one full phase turn at the highest MIDI key.
-          if (a.freq < .11625f * scale)
+          if (hasUpper && a.freq < .11625f * scale)
             for (auto &osc : a.high)
               osc.run(waves[Upper], octaveStep, det, bright, up, upSide,
                       stride);
           float low = 0;
-          if (lGain > 0) {
+          if (hasLower && lGain > 0) {
             for (auto &osc : a.low)
               osc.run(waves[lowWings], lowStep, det, bright, down, downSide,
                       stride);
@@ -679,16 +734,16 @@ struct Synth {
           float formant = t.vowel > 0 ? (.73f + .3f * a.force) * a.body +
                                             .14f * (shelf - 1.f)
                                       : bright;
-          float core = waves[Core].read(a.core, formant);
+          float core = hasMain ? waves[Core].read(a.core, formant) : 0;
           // A narrow image can still contain a moving harmonic cloud. Fold
           // this small detuned pair into the centre, under the Core dial.
-          if (t.cluster > 0) {
+          if (hasMain && t.cluster > 0) {
             float unused = 0;
             a.centre.run(waves[inner], sharpStep * (1.f - drift1), det, bright,
                          core, unused, stride);
           }
           float strike =
-              transient > 1.e-7f ? waves[Strike].read(a.hit, bright) : 0;
+              hasMain && transient > 1.e-7f ? waves[Strike].read(a.hit, bright) : 0;
           a.core += stride * unsigned(anchorStep);
           a.hit += stride * unsigned(headStep);
           a.base += stride * unsigned(lowStep);
@@ -714,7 +769,7 @@ struct Synth {
         string.body = decay < 1.e-7f ? 0 : decay * ring;
         string.pitch = string.pitch < 1.e-8f ? 0 : string.pitch * string.settle;
         // Breath is aperiodic and always uses two independent noise samples.
-        if (transient > .0001f) {
+        if (hasMain && transient > .0001f) {
           for (int j = 0; j < 2; ++j) {
             float dust[2];
             for (int ch = 0; ch < 2; ++ch) {
@@ -729,7 +784,7 @@ struct Synth {
             r[j] += env * (dust[0] - width * dust[1]);
           }
         }
-        if (nGain > 1.e-8f) {
+        if (hasMain && nGain > 1.e-8f) {
           float level = env * tone * nGain * a.windLevel *
                         (.72f + .42f * a.force) * a.damp;
           for (int j = 0; j < 2; ++j) {
@@ -769,6 +824,12 @@ static_assert(sizeof(Synth) < 4 * 1024 * 1024);
 extern "C" void kotone_v1(Synth *s, float *left, float *right, unsigned frames,
                           float sr, const float *p, int key, float hz,
                           float value) {
+#ifdef AURORA_PART
+  float expanded[Count];
+  for (int i = 0; i < Count; ++i)
+    expanded[i] = inputs[i] < 0 ? fixed[i] : p[inputs[i]];
+  p = expanded;
+#endif
   if (key != -1)
     s->event(key, hz, value, sr, p);
   if (frames)

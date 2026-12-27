@@ -24,6 +24,8 @@ p = load_plugin(vst)
 original = p.preset_data
 base = read_state(original[52:-48])
 base.pop("rack", None)
+# Isolate the rack from the factory output trim and nonlinear safety curve.
+base["pack"]["presets"][base["preset"]]["outputGainDb"] = 0
 base["values"][2] = 1  # a sustained Glass tone
 fm = "@" + base["slots"][1]
 
@@ -78,7 +80,7 @@ def frequency(x, start):
     return np.argmax(abs(np.fft.rfft(a * np.hanning(len(a)), n=SR)))
 
 
-dry = play(None)
+dry = play({})
 assert np.array_equal(dry, play({"enabled": {"delay": False}}))
 flat = {"enabled": {"eq": True}}
 assert np.array_equal(dry, play(flat))
@@ -87,12 +89,27 @@ for key, cutoff, endpoint in [("eq1Freq", 1000, 20), ("eq6Freq", 150, 20000)]:
     assert abs(dry - cut).max() > 0.01
     assert np.array_equal(dry, play(dict(flat, params={key: endpoint})))
 effects = ["drive", "chorus", "eq", "delay", "reverb"]
+assert np.array_equal(dry, play({"order": effects[::-1]}))
+effects.insert(2, "decimate")
 for fx in effects:
     wet = play({"enabled": {fx: True}, "params": {"eq3Gain": 10}})
     print(fx, "peak", abs(wet).max(), "difference", abs(wet - dry).max())
     assert abs(wet - dry).max() > 0.001
     if fx in ("delay", "reverb"):
         assert abs(wet[:, -4800:]).max() > 0.00001
+
+decimate = {"enabled": {"decimate": True}}
+assert np.array_equal(dry, play(dict(decimate, params={"decimateMix": 0})))
+held = play(dict(decimate, params={"decimateHz": 6000}), block=127)
+expected = np.zeros_like(dry)
+expected[:, 7:] = np.repeat(dry[:, 7::8], 8, axis=1)[:, :dry.shape[1] - 7]
+assert np.array_equal(held, expected)
+half = play(dict(decimate, params={"decimateHz": 6000, "decimateMix": 50}))
+assert np.allclose(half, (dry + held) / 2, atol=1e-7)
+fractional = play(decimate, block=127)
+assert np.array_equal(fractional, play(decimate, block=512))
+assert not np.array_equal(fractional, held)
+assert not np.array_equal(fractional, play(dict(decimate, routes=[route("LFO 1", "decimateHz", .2)])))
 
 for shape in range(6):
     a = play({"enabled": {"drive": True}, "params": {"drive": 24, "shape": shape}})
@@ -161,7 +178,7 @@ recalled = play(None, chord, 3, 64, plugin=q)
 assert np.array_equal(audio, recalled), abs(audio - recalled).max()
 odd = play(None, chord, 3, 127, plugin=q)
 assert np.array_equal(audio, odd), abs(audio - odd).max()
-print("Arp, modulation, glide, five effects, reorder and VST3 recall passed")
+print("Arp, modulation, glide, six effects, reorder and VST3 recall passed")
 if args.demo:
     import wave
 

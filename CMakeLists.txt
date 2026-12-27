@@ -17,6 +17,7 @@ target_include_directories(voice INTERFACE "${SDKS}/clap/include")
 make_clapfirst_plugins(TARGET_NAME Kotone IMPL_TARGET voice OUTPUT_NAME "Kotone"
    ENTRY_SOURCE "src/plugin.cpp" BUNDLE_IDENTIFIER "dev.luna5ama.kotone" BUNDLE_VERSION "${PROJECT_VERSION}"
    COPY_AFTER_BUILD FALSE WINDOWS_FOLDER_VST3 FALSE PLUGIN_FORMATS CLAP VST3)
+include(cmake/HostMenu.cmake)
 configure_file(src/version.rc.in version.rc @ONLY)
 target_sources(Kotone_vst3 PRIVATE "${CMAKE_BINARY_DIR}/version.rc")
 
@@ -67,14 +68,22 @@ add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/arp_defs.inc"
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/arp.py" "${CMAKE_BINARY_DIR}/arp_defs.inc"
   DEPENDS tools/arp.py VERBATIM)
 set(EDITOR "${CMAKE_SOURCE_DIR}/src/editor")
-add_custom_command(OUTPUT "${EDITOR}/node_modules/.package-lock.json"
+# Two build trees can be bundling the editor at once. npm ci replaces
+# node_modules, so keep the dependency tree private to the build directory.
+set(EDITOR_WORK "${CMAKE_BINARY_DIR}/panel")
+configure_file("${EDITOR}/package.json" "${EDITOR_WORK}/package.json" COPYONLY)
+configure_file("${EDITOR}/package-lock.json" "${EDITOR_WORK}/package-lock.json" COPYONLY)
+file(GLOB EDITOR_SOURCES CONFIGURE_DEPENDS
+     "${EDITOR}/*.jsx" "${EDITOR}/*.js" "${EDITOR}/*.css" "${EDITOR}/bundle.mjs")
+add_custom_command(OUTPUT "${EDITOR_WORK}/node_modules/.package-lock.json"
   COMMAND cmd /c npm ci --no-audit --no-fund
-  WORKING_DIRECTORY "${EDITOR}" DEPENDS "${EDITOR}/package-lock.json" VERBATIM)
+  WORKING_DIRECTORY "${EDITOR_WORK}"
+  DEPENDS "${EDITOR_WORK}/package.json" "${EDITOR_WORK}/package-lock.json" VERBATIM)
 add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/editor.html"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${EDITOR_SOURCES} "${EDITOR_WORK}"
   COMMAND "${NODE}" bundle.mjs "${CMAKE_BINARY_DIR}/editor.html"
-  WORKING_DIRECTORY "${EDITOR}" VERBATIM
-  DEPENDS "${EDITOR}/node_modules/.package-lock.json" "${EDITOR}/bundle.mjs"
-          "${EDITOR}/main.jsx" "${EDITOR}/Rack.jsx" "${EDITOR}/rack.css" "${EDITOR}/text.js")
+  WORKING_DIRECTORY "${EDITOR_WORK}" VERBATIM
+  DEPENDS "${EDITOR_WORK}/node_modules/.package-lock.json" ${EDITOR_SOURCES})
 add_custom_target(editor DEPENDS "${CMAKE_BINARY_DIR}/arp_defs.inc" "${CMAKE_BINARY_DIR}/editor.html")
 file(CONFIGURE OUTPUT editor.rc CONTENT "EDITOR RCDATA \"editor.html\"\n")
 foreach(target Kotone_vst3 Kotone_clap check)

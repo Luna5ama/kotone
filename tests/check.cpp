@@ -62,6 +62,7 @@ void drag(HWND frame, const std::wstring &file) {
   OleUninitialize();
 }
 #include "panel_timing.h"
+#include "filters.h"
 
 Json legacyJson(const char *name) {
   std::ifstream file(name, std::ios::binary);
@@ -217,8 +218,10 @@ int show(int argc, char **argv) {
   return 0;
 }
 int main(int argc, char **argv) try {
+  _set_error_mode(_OUT_TO_STDERR);
   if (argc > 1)
     return show(argc, argv);
+  checkFilters();
   clap_host_t host{};
   host.clap_version = CLAP_VERSION;
   host.get_extension = [](const clap_host_t *, const char *) -> const void * {
@@ -229,8 +232,9 @@ int main(int argc, char **argv) try {
   auto s = obj(p);
   uint32_t wide = 0, tall = 0;
   assert(gui.set_scale(p, 1.5) && gui.get_size(p, &wide, &tall) &&
-         wide == 1140 && tall == 900);
-  assert(gui.set_scale(p, 1) && gui.get_size(p, &wide, &tall) && wide == 760);
+         wide == 1920 && tall == 1080);
+  assert(gui.set_scale(p, 1) && gui.get_size(p, &wide, &tall) &&
+         wide == 1280 && tall == 720);
   auto frame =
       CreateWindowExW(0, L"STATIC", L"Test", WS_POPUP, 0, 0, s->width,
                       s->height, nullptr, nullptr, GetModuleHandleW(nullptr),
@@ -320,6 +324,46 @@ int main(int argc, char **argv) try {
   params.flush(p, nullptr, &out);
   params.flush(p, nullptr, &out);
   assert((edits == decltype(edits){{0, .5}, {63, .5}, {64, .75}, {127, .625}}));
+  // A rack knob and a local instrument control can have the same offset
+  // after K128. They must never share storage, gestures or a menu target.
+  assert(params.count(p) == HostParams);
+  for (unsigned i = Num; i < HostParams; ++i) {
+    clap_param_info_t info;
+    assert(params.get_info(p, i, &info) && info.id == Base + i &&
+           info.flags & CLAP_PARAM_IS_AUTOMATABLE);
+    double value = -1, parsed = -1;
+    char label[128]{};
+    assert(params.get_value(p, info.id, &value) &&
+           value >= info.min_value && value <= info.max_value &&
+           params.value_to_text(p, info.id, value, label, sizeof label) &&
+           params.text_to_value(p, info.id, label, &parsed) &&
+           std::abs(parsed - value) < .0001);
+  }
+  edits.clear();
+  tell({{"type", "rackParams"}, {"params", {{"eq1Slope", 5}, {"eq1Freq", 125}}}});
+  params.flush(p, nullptr, &out);
+  assert(edits.size() == 2 && edits[0].first == Num + rack::Band + 1 &&
+         edits[1].first == Num + rack::Slope && edits[1].second == 5);
+  assert(s->current->values[Num] == 1.);
+  clap_event_param_value_t automation{};
+  automation.header = {sizeof automation, 0, CLAP_CORE_EVENT_SPACE_ID,
+                       CLAP_EVENT_PARAM_VALUE, 0};
+  automation.param_id = Base + Num + rack::Gain;
+  automation.value = -12;
+  s->event(*s->current, &automation.header);
+  tell({{"type", "rackEdit"}, {"patch", {{"protect", true}}}});
+  auto automated = s->current->rack.settings.save();
+  assert(automated["params"]["level"] == -12 &&
+         automated["params"]["eq1Slope"] == 5 && automated["protect"] == true);
+  s->current->play(left, right, 32, 48000);
+  assert(s->current->rack.play.v[rack::Gain] == -12);
+  assert(s->current->single().manifest["presets"][0]["rack"] == automated);
+  Json snap;
+  Bank::parse(s->current->snapshot(), &snap);
+  assert(snap["rack"] == automated);
+  edits.clear();
+  params.flush(p, nullptr, &out);
+  assert(edits.empty());
   s->panel->handle(
       {{"type", "set"}, {"rev", s->rev - 1}, {"slot", 0}, {"value", .9}});
   assert(s->current->values[0] == .5);

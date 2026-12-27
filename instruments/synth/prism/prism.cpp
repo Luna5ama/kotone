@@ -1,5 +1,6 @@
 // Six instruments, ten separately voiced strips. The host handles note
 // priority, slides, step transposition and gate timing before this entry.
+#include "../../decimate.h"
 #include "fattener.h"
 
 #include <math.h>
@@ -13,6 +14,8 @@ constexpr int counts[] = {3, 1, 1, 2, 2, 1};
 constexpr int count = counts[PATCH], output = PATCH == 5  ? 1
                                               : count > 1 ? count
                                                           : 0;
+constexpr int octaveMix = 2;
+constexpr int controls = PATCH == 5 ? octaveMix + 1 : output + 1;
 using Stereo = float __attribute__((ext_vector_type(2)));
 using Four = float __attribute__((ext_vector_type(4)));
 using Phase = unsigned __attribute__((ext_vector_type(4)));
@@ -45,14 +48,14 @@ constexpr Patch patches[] = {
      1,
      0,
      .005f,
-     {{2, 1.143f, 1, 1},
+     {{2, 1.143f, 1.12f, 1},
       {2, 2.238f, .824f, .705f},
       {2, 3.619f, .451f, 1, .25f},
       {2, 3.438f, .327f, 1, .5f}}},
     {4,
-     .25f,
-     .485f,
-     .134f,
+     .287f,
+     .503f,
+     .128f,
      {{1, 0, 1, 1, 0, 0},
       {2, 0, 1, .438f},
       {2, 2.857f, 1, 1},
@@ -71,25 +74,25 @@ constexpr Patch patches[] = {
      1.813f,
      {{2, 3.01f, 1, 1}, {2, 3.848f, 1, 1}, {2, 4.895f, 1, .781f}}},
     {2,
-     .0699f,
-     .374f,
+     .053f,
+     .346f,
      .086f,
      {{2, 0, 1, 0, 0, 0, 1}, {2, 0, .288f, 0, 0, .243f, 1}}},
-    {2, .0583f, .463f, .134f, {{2, 3.333f, 1, 1}, {2, 5.048f, 1, 1}}},
+    {2, .0583f, .463f, .134f, {{2, 3.333f, 1.1f, 1}, {2, 5.048f, 1, 1}}},
     {4,
      1,
      0,
      .144f,
      {{1, 0, 1, 1}, {1, 2.133f, 1, 1}, {1, 2.8f, 1, 1}, {1, 3.067f, 1, 1}}},
-    {2, 1, 0, .086f, {{.5f, 0, 1, .291f}, {.5f, 0, .919f, .46f, .5f}}},
+    {2, 1, 0, .071f, {{.5f, 0, 1, .291f}, {.5f, 0, .919f, .46f, .5f}}},
     {4,
      1,
      0,
      .037f,
-     {{.5f, .524f, 1, 1},
-      {.25f, 1.762f, 1, 1, .5f},
-      {.5f, 0, .567f, 1, .5f, 0},
-      {1, 2.952f, .513f, 1, .25f}}},
+     {{.5f, .524f, 0.76f, 1},
+      {.25f, 1.762f, 0.87f, 1, .5f},
+      {.5f, 0, 0.72f, 1, .5f, 0},
+      {1, 2.952f, 0.3f, 1, .25f}}},
     {2,
      1,
      0,
@@ -196,6 +199,9 @@ struct Voice {
     // FL root 48 transposes these three channels up an octave before
     // the oscillator octave switches. Other strips use root 60.
     hz = (id == Sweep || id == Core || id == Spark) ? f * 2 : f;
+    // The two saws drift together by about three cents per trigger.
+    if (id == Spark)
+      hz *= exp2f((float(random(seed)) * 0x1p-31f - 1) * (2.85f / 1200));
     tail = 1;
     active = held = true;
     // Squared finite envelopes. The last part of a release falls
@@ -205,14 +211,14 @@ struct Voice {
       lowRelease = expf(-2.06f / (sr * .052f));
     release = expf(-2.06f / (sr * p.release));
     decay = p.decay ? expf(-2.06f / (sr * p.decay)) : 0;
-    attack = 1 - expf(-1 / (sr * .00075f));
+    attack = 1 - expf(-1 / (sr * (PATCH == 4 ? .00042f : .00075f)));
     for (int j = 0; j < p.groups; j++) {
       const auto &g = p.osc[j];
       bank[banks++].init(g, 0, seed);
       if (id == Sub) {
         // Compensate the fixed phase lag of the sub strip, including
         // the half-band delay when running at double rate.
-        float cycles = hz * g.ratio * (.0005f + latency);
+        float cycles = hz * g.ratio * (.000328f + latency);
         bank[banks - 1].phase +=
             Phase(unsigned((cycles - floorf(cycles)) * 0x1p32f));
       }
@@ -247,21 +253,21 @@ struct Voice {
     float cut = 20700, q = .71f;
     switch (id) {
     case Sweep:
-      cut = 2270 + 17200 * expf(-age / .085f);
+      cut = 2200 + 17200 * expf(-age / .084f);
       break;
     case Spark:
-      cut = (8500 + 12000 * expf(-age / .14f)) * exp2f(-5 * wheel);
-      q = .83f;
+      cut = (16800 + 5400 * expf(-age / .1f)) * exp2f(-5 * wheel);
       break;
     case High:
-      cut = 2950 + 22200 * expf(-age / .15f);
+      cut = 3000 + 21600 * expf(-age / .145f);
       q = .95f;
       break;
     case Low:
       cut = 19700 - 11000 * expf(-age / .029f);
       break;
     case Vowel:
-      cut = 138 + 16600 * expf(-age / .045f);
+      // The fast sweep leaves a second, slower descent to the held cutoff.
+      cut = 44 + 16200 * expf(-age / .04f) + 495 * fmaxf(.475f - age, 0.f);
       break;
     case Reed:
       cut = 705 * exp2f(4.65f * (1 - (beat * 4 - floorf(beat * 4))));
@@ -275,13 +281,15 @@ struct Voice {
         lp[1].set(sr, cut, .73f);
     }
   }
-  Stereo run(Layer id, float sr, float bend, float beat, float wheel) {
+  Stereo run(Layer id, float sr, float bend, float beat, float wheel,
+             float balance) {
     if (!(tick++ & (age < .008f ? 3u : 15u)))
       tune(id, sr, bend, beat, wheel);
     Stereo x = 0, y = 0;
     for (int i = 0; i < banks; i++) {
       auto a = bank[i].run(step);
-      if (((id == Glow || id == Low) && i >= 4) || (id == Core && i >= 2))
+      if (((id == Glow || id == Low) && i >= 4) || (id == Core && i >= 2) ||
+          (id == Sub && i == 1))
         y += a;
       else
         x += a;
@@ -291,13 +299,15 @@ struct Voice {
       x = .61f * (saturate(2.5f * x) + saturate(3 * y));
       break;
     case Core:
-      x = .52f * saturate(1.8f * x) + .39f * y;
+      x = .56f * saturate(1.7f * x) + .265f * y;
       break;
     case Cloud:
       x = 1.28f * saturate(1.35f * x);
       break;
     case Spark:
-      x = saturate(2.7f * x) * .52f;
+      // Saturation here weakens the fourth partial that folds to 1.2 kHz
+      // on middle C. Keep the saw pair linear until the insert.
+      x *= .58f;
       break;
     case Sweep:
       x *= .34f;
@@ -318,11 +328,17 @@ struct Voice {
       x *= .5f;
       break;
     case Reed:
-      x *= .51f;
+      x *= .455f;
       break;
-    case Sub:
-      x *= .33f;
+    case Sub: {
+      // Bank two already carries the upper oscillator's original level.
+      // Normalize the oscillator gains before the shared nonlinear strip.
+      constexpr float upper = patches[Sub].osc[1].level;
+      float low = 1 - balance, high = upper * balance;
+      float norm = sqrtf((1 + upper * upper) / (low * low + high * high));
+      x = (low * x + balance * y) * norm * .33f;
       break;
+    }
     }
     if (id != Sub)
       x = lp[0].run(x);
@@ -432,7 +448,7 @@ struct Formants {
                                    {1504, 1.13f, 9.44f},
                                    {1968, 6.21f, 5.81f}}};
     float pos =
-        fminf(3.9999f, fmaxf(0, 1.32f + 2.63f * cosf(pi * (phase - .086f)) +
+        fminf(3.9999f, fmaxf(0, 1.46f + 2.38f * cosf(pi * (phase - .055f)) +
                                     .15f * follower));
     int k = int(pos);
     for (int i = 0; i < 6; i++) {
@@ -489,10 +505,11 @@ struct Strip {
   Formants vowel;
   Filter tone, bass;
   Chorus ensemble;
-  Stereo old, stolen, heldSample;
+  Stereo old, stolen;
   unsigned seed, clock;
-  float fat, panWidth, gain, env, attack, relax, fade, follow, holdPhase,
-      compression;
+  Decimator decimator;
+  float clockScale;
+  float fat, panWidth, gain, env, attack, relax, fade, follow, compression;
 
   void init(Layer layer, float sr) {
     id = layer;
@@ -508,17 +525,19 @@ struct Strip {
     if (id == Spark)
       panWidth *= 1.85f;
     if (id == Cloud)
-      panWidth *= 1.52f;
+      panWidth *= 1.68f;
     if (id == Sweep)
-      panWidth *= 1.35f;
+      panWidth *= 1.27f;
     if (id == Core)
-      panWidth *= 2.5f;
+      panWidth *= 2.48f;
     if (id == Glow)
-      panWidth *= 1.1f;
+      panWidth *= 1.06f;
     if (id == Vowel)
-      panWidth *= 1.2f;
+      panWidth *= 1.26f;
+    if (id == Reed)
+      panWidth *= 1.445f;
     // Match the relative insert levels after the nonlinear stages.
-    constexpr float match[] = {-1.65f, 1.3f, .6f, 0, 0, 0, 1.8f, 0, 3.35f, 0};
+    constexpr float match[] = {-1.1f, .97f, .71f, 0, 0, 0, 1.8f, 0, 3.49f, 0};
     gain = db(fader[id] + match[id]);
     attack = 1 - expf(-1 / (.01f * sr));
     relax = db(-28.9f / sr);
@@ -530,18 +549,19 @@ struct Strip {
 
       post.cut(sr, 339, true, 2);
       post.bell(sr, 444, -1.3f, 0.79f);
-      post.bell(sr, 1216, 1.1f, 0.86f);
+      post.bell(sr, 1216, .8f, 0.86f);
       post.bell(sr, 3184, -2.5f, 0.71f);
-      post.bell(sr, 2900, 3.4f, .53f);
-      post.bell(sr, 15100, 3.8f, .87f);
+      post.bell(sr, 2900, 2.6f, .53f);
+      post.bell(sr, 12700, 2.1f, .87f);
+      post.bell(sr, 18900, 2.4f, 2.6f);
       post.bell(sr, 11143, 0.2f, 1.12f);
     }
     if (id == Sweep) {
       pre.cut(sr, 244, true, 2);
 
-      post.cut(sr, 511, true, 4);
+      post.cut(sr, 488, true, 4);
       post.bell(sr, 417, -5.8f, 1.52f);
-      post.bell(sr, 1287, 1.2f, 0.89f);
+      post.bell(sr, 1287, .2f, 0.89f);
       post.bell(sr, 3920, -3.2f, 0.84f);
       post.bell(sr, 17366, 1.4f, 0.88f);
     }
@@ -553,19 +573,19 @@ struct Strip {
       post.cut(sr, 216, true, 4);
       post.bell(sr, 344, -4.2f, 0.69f);
       post.bell(sr, 800, -0.9f, 0.95f);
-      post.bell(sr, 2683, -4.3f, 0.69f);
-      post.bell(sr, 9533, 1.1f, 0.97f);
-      post.cut(sr, 10400, false, 2);
+      post.bell(sr, 2683, -4.4f, 0.69f);
+      post.bell(sr, 9533, -.95f, 0.97f);
+      post.cut(sr, 9300, false, 2);
     }
     if (id == Spark) {
       pre.cut(sr, 281, true, 2);
 
-      post.cut(sr, 193, true, 2);
+      post.cut(sr, 162, true, 2);
       post.bell(sr, 381, 4.6f, 0.75f);
-      post.bell(sr, 279, 4.3f, .9f);
-      post.bell(sr, 14200, 2.4f, .62f);
-      post.bell(sr, 2400, .9f, 1.1f);
-      post.bell(sr, 858, 1.5f, 0.83f);
+      post.bell(sr, 285, 6.6f, .82f);
+      post.bell(sr, 13200, 3.8f, .58f);
+      post.bell(sr, 2400, .35f, 1.1f);
+      post.bell(sr, 858, 1.1f, 0.83f);
       post.bell(sr, 2599, -3.6f, 0.81f);
       post.bell(sr, 12372, 3.5f, 0.65f);
     }
@@ -575,11 +595,11 @@ struct Strip {
       post.bell(sr, 185, 3.7f, .94f);
 
       post.cut(sr, 138, true, 2);
-      post.bell(sr, 362, -7.7f, 0.69f);
+      post.bell(sr, 362, -7.35f, 0.69f);
       post.bell(sr, 1216, 0.9f, 0.95f);
-      post.bell(sr, 3183, 0.1f, 1.16f);
-      post.bell(sr, 9167, -1.4f, 0.86f);
-      post.cut(sr, 14964, false, 2);
+      post.bell(sr, 3183, -.65f, 1.16f);
+      post.bell(sr, 9167, -1.9f, 0.86f);
+      post.cut(sr, 18200, false, 2);
     }
     if (id == Low) {
       pre.cut(sr, 210, true, 2);
@@ -588,14 +608,15 @@ struct Strip {
       post.cut(sr, 189, true, 2);
       post.bell(sr, 276, -4.5f, 0.69f);
       post.bell(sr, 1063, -0.6f, 0.97f);
-      post.bell(sr, 2816, 3.0f, 0.74f);
-      post.bell(sr, 11112, -0.3f, 1.12f);
-      post.cut(sr, 15794, false, 2, .735f);
+      post.bell(sr, 2816, 2.6f, 0.74f);
+      post.bell(sr, 11112, -1.f, 1.12f);
+      post.cut(sr, 17000, false, 2, .735f);
     }
     if (id == Vowel) {
-      pre.cut(sr, 241, true, 4);
+      pre.cut(sr, 240, true, 4);
       pre.bell(sr, 347, -6.8f, 0.68f);
       post.bell(sr, 650, 1.5f, 1.35f);
+      post.bell(sr, 2800, -.9f, 1.3f);
       pre.bell(sr, 914, 1.6f, 0.80f);
       pre.bell(sr, 2835, -4.4f, 0.69f);
       pre.bell(sr, 10066, 5.6f, 0.60f);
@@ -606,22 +627,21 @@ struct Strip {
     }
     if (id == Reed) {
       pre.cut(sr, 238, true, 2);
-      pre.bell(sr, 420, 1.2f, .85f);
+      pre.bell(sr, 420, 1.45f, .85f);
       pre.cut(sr, 20000, false, 2);
 
       post.cut(sr, 161, true, 4);
       post.bell(sr, 117, 0.5f, 1.13f);
-      post.bell(sr, 353, -5.6f, 0.67f);
+      post.bell(sr, 353, -6.1f, 0.67f);
       post.bell(sr, 926, 1.1f, 0.85f);
       post.bell(sr, 2534, -5.5f, 0.68f);
       post.bell(sr, 10756, 6.3f, 0.60f);
-      post.cut(sr, 15167, false, 2);
+      post.cut(sr, 17650, false, 2);
     }
     if (id == Sub) {
-      post.cut(sr, 38, true, 8);
-      post.bell(sr, 54, 2.4f, 1.25f);
-      post.bell(sr, 143, -1.3f, 1.24f);
-      post.cut(sr, 117, false, 4);
+      // The six cut stages run after legato in the common EQ.
+      post.bell(sr, 56.77f, 1.57f, 1.37f);
+      post.bell(sr, 142, -.85f, 1.265f);
     }
 
     // The saturator input rolls off below the musical bass range.
@@ -655,17 +675,19 @@ struct Strip {
       if (choice->active)
         stolen += choice->last;
       choice->start(id, key, hz, sr, seed, latency);
+      if (id == Spark) {
+        // The rack subtracts (Key - 24) semitones from the clock control.
+        // Undo only the anchor key, which stays fixed throughout a slide.
+        clockScale = exp2f((key - 24) / 12.f) / sr;
+        decimator.rate = 0;
+      }
     }
   }
   Stereo synthFX(Stereo x, float sr, float beat) {
-    if (id == Spark) {
-      // Decimation and treble shelf precede the strip compressor.
-      holdPhase += 5383.f / sr;
-      if (holdPhase >= 1) {
-        holdPhase -= 1;
-        heldSample = x;
-      }
-      x = heldSample;
+    if (id == Spark && decimator.target > 0) {
+      float l = x[0], r = x[1];
+      decimator.tick(l, r);
+      x = Stereo{l, r};
     }
     if (id == Spark || id == Sweep || id == Reed) {
       float wet = id == Spark ? .19f : id == Sweep ? .343f : .329f;
@@ -696,7 +718,7 @@ struct Strip {
   static Stereo clip(Stereo x) {
     return {x[0] * fattener::trim(x[0]), x[1] * fattener::trim(x[1])};
   }
-  Stereo run(float sr, float beat, float bend, float wheel, float duck) {
+  Stereo run(float sr, float beat, float bend, float wheel, const float *knob) {
     // Keep long filter tails out of the subnormal range, even in hosts
     // that don't enable flush-to-zero on the processing thread.
     if (!(++clock & 31)) {
@@ -719,7 +741,7 @@ struct Strip {
     stolen = peak(stolen) < 1e-18f ? Stereo(0.f) : stolen * fade;
     for (auto &v : voices)
       if (v.active)
-        x += v.run(id, sr, bend, beat, wheel);
+        x += v.run(id, sr, bend, beat, wheel, PATCH == 5 ? knob[octaveMix] : 0);
     x = synthFX(x, sr, beat);
     x = pre.run(x * (id == Spark ? 1.f : .551f));
     if (fat) {
@@ -734,7 +756,7 @@ struct Strip {
     }
     x = post.run(x);
     if (id == Sub)
-      x *= 1 + duck * (pump(beat - floorf(beat)) - 1);
+      x *= 1 + knob[0] * (pump(beat - floorf(beat)) - 1);
     float mid = .5f * (x[0] + x[1]), side = .5f * panWidth * (x[0] - x[1]);
     return gain * Stereo{mid + side, mid - side};
   }
@@ -778,7 +800,7 @@ struct Instrument {
     slew = 1 - expf(-200 / sr);
     for (int j = 0; j < count; j++)
       layers[j].init(Layer(first[PATCH] + j), sr);
-    for (int j = 0; j <= output; j++)
+    for (int j = 0; j < controls; j++)
       knob[j] = p[j] * .01f;
   }
   void event(int key, float hz, float v, float sr) {
@@ -799,7 +821,7 @@ struct Instrument {
     if (key < 0)
       return;
     if (v > 0) {
-      if (!started || idle > .25f * sr) {
+      if (!started || (PATCH != 4 && idle > .25f * sr)) {
         beat = correction = 0;
         regular = 0;
       } else if (PATCH >= 4) {
@@ -828,22 +850,43 @@ struct Instrument {
       for (auto &a : s.voices)
         playing |= a.active;
     if (!playing && idle > .25f * sr) {
+      // WOW alternates between two vowel shapes on successive beats.
+      // Keep its phase through rests even when all voices are asleep.
+      if constexpr (PATCH == 4) {
+        double dt = double(n) * bpm / (60. * sr);
+        beat += dt;
+        beat -= 4 * floor(beat / 4);
+        elapsed += dt;
+      }
       for (unsigned i = 0; i < n; i++)
         l[i] = r[i] = 0;
-      for (int j = 0; j <= output; j++)
+      for (int j = 0; j < controls; j++)
         knob[j] = p[j] * .01f;
       return;
     }
     idle = playing ? 0 : idle + n;
     sr *= over;
+    if constexpr (PATCH == 2) {
+      // Legato resamples the source. Counter the key change here so the
+      // sample-and-hold images stay referenced to the fixed insert clock.
+      auto &s = layers[0];
+      // The rack owns the insert. Preserve the old Clock automation as a
+      // scale around 5383 Hz. A zero extension means a pre-rack host.
+      if (p[2] < 0)
+        s.decimator = {};
+      else {
+        float scale = p[2] > 0 ? p[2] / 5383.f : 1.f;
+        s.decimator.set(p[1] * s.clockScale * scale, sr, p[2] > 0 ? p[3] : 1.f);
+      }
+    }
     for (unsigned i = 0; i < n; i++) {
       Stereo mix = 0;
       for (int k = 0; k < over; k++) {
-        for (int j = 0; j <= output; j++)
+        for (int j = 0; j < controls; j++)
           knob[j] += slew * (p[j] * .01f - knob[j]);
         mix = 0;
         for (int j = 0; j < count; j++) {
-          Stereo layer = layers[j].run(sr, float(beat), bend, wheel, knob[0]);
+          Stereo layer = layers[j].run(sr, float(beat), bend, wheel, knob);
           mix += layer * (count > 1 ? knob[j] : 1.f);
         }
         if (over == 2)

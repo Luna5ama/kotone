@@ -39,6 +39,13 @@ def verify(output):
         assert "Kotone/Instruments/Leads/Edge.kotone" in instruments
         assert "Kotone/Instruments/Leads/Aurora.kotone" in instruments
         assert catalog["Aurora.kotone"]["presets"] >= 13
+        parts = [n for n in instruments if Path(n).stem.startswith("Aurora ")]
+        assert len([n for n in parts if n.endswith(" Lead.kotone")]) >= 11
+        assert len([n for n in parts if n.endswith(" Pluck.kotone")]) >= 8
+        for part in parts:
+            category = "Plucks" if part.endswith(" Pluck.kotone") else "Leads"
+            assert Path(part).parent.name == category
+            assert catalog[Path(part).name]["presets"] == 1
         template = read_bank(package.read("Kotone/Instruments/Bells/Glass.kotone"), hex_strings=True)
         assert any(name.endswith("LumeGrove.kotone") for name in instruments)
         assert any(name.endswith("LumeReed.kotone") for name in instruments)

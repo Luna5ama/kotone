@@ -60,6 +60,9 @@ struct Panel : std::enable_shared_from_this<Panel> {
   bool comInitialized = false;
   unsigned shown = 0, ticks = 0, session = 1;
   std::array<double, Num * 2> sent{};
+  rack::Values sentRack{};
+  float sentTempo = 0, sentRate = 0;
+  bool showingMenu = false;
   HWND hostFocus = nullptr;
 
   Panel(Instrument *owner, HWND h) : s(owner), pane(h) {}
@@ -333,6 +336,43 @@ struct Panel : std::enable_shared_from_this<Panel> {
     send({{"type", "library"}, {"items", items}, {"folder", utf8(root.wstring())}});
   }
 
+  const clap_host_context_menu_t *hostMenu() const {
+    auto menu = (const clap_host_context_menu_t *)s->host->get_extension(
+        s->host, CLAP_EXT_CONTEXT_MENU);
+    return menu && menu->can_popup && menu->popup && menu->can_popup(s->host)
+               ? menu
+               : nullptr;
+  }
+  void popup(const Json &m) {
+    int index;
+    if (m.contains("param")) {
+      int i = rack::paramIndex(m.at("param"));
+      require(i >= 0);
+      index = Num + i;
+    } else {
+      index = m.at("slot");
+      require(index >= 0 && index < Num);
+    }
+    if (showingMenu)
+      return;
+    auto opened = session;
+    auto menu = hostMenu();
+    bool shown = false;
+    if (menu) {
+      RECT rect{};
+      GetClientRect(pane, &rect);
+      int x = std::clamp(m.at("x").get<int>(), 0, int(rect.right));
+      int y = std::clamp(m.at("y").get<int>(), 0, int(rect.bottom));
+      clap_context_menu_target_t target{CLAP_CONTEXT_MENU_TARGET_KIND_PARAM,
+                                        Base + unsigned(index)};
+      // The host may run a nested message loop and destroy the editor here.
+      showingMenu = true;
+      shown = menu->popup(s->host, &target, 0, x, y);
+      showingMenu = false;
+    }
+    if (pane && opened == session)
+      send({{"type", "menuClosed"}, {"shown", shown}, {"request", m.at("request")}});
+  }
   void sendState() {
     if (!ready)
       return;
@@ -365,6 +405,11 @@ struct Panel : std::enable_shared_from_this<Panel> {
     lastLive = nullptr;
     lastStep = -1;
     shown = s->rev;
+    rack::Settings::Read settings(rt.rack.settings);
+    for (int i = 0; i < rack::Count; ++i)
+      sentRack[i] = settings.ptr->params->get(i);
+    sentTempo = rt.rack.tempo.load(std::memory_order_relaxed);
+    sentRate = s->rate;
     send({{"type", "state"},
           {"session", session},
           {"rev", s->rev},
@@ -379,7 +424,9 @@ struct Panel : std::enable_shared_from_this<Panel> {
           {"presets", presets},
           {"rack", rt.rack.settings.save()},
           {"schema", rack::describe()},
-          {"rate", s->rate},
+          {"rate", sentRate},
+          {"tempo", sentTempo},
+          {"hostMenu", hostMenu() != nullptr},
           {"controls", controls},
           {"slots", slots},
           {"values", values}});
@@ -390,6 +437,19 @@ struct Panel : std::enable_shared_from_this<Panel> {
     auto &rt = *s->current;
     int step = rt.rack.cursor.load(std::memory_order_relaxed);
     rack::Settings::Read settings(rt.rack.settings);
+    Json params;
+    for (int i = 0; i < rack::Count; ++i) {
+      auto x = settings.ptr->params->get(i);
+      if (x != sentRack[i])
+        params[rack::defs[i].id] = sentRack[i] = x;
+    }
+    float bpm = rt.rack.tempo.load(std::memory_order_relaxed);
+    if (!params.empty() || sentTempo != bpm || sentRate != s->rate) {
+      sentTempo = bpm;
+      sentRate = s->rate;
+      send({{"type", "rackValues"}, {"rev", s->rev}, {"params", params},
+            {"tempo", sentTempo}, {"rate", sentRate}});
+    }
     Json live;
     for (auto &route : settings.ptr->routes) {
       int i = route.to;
@@ -434,7 +494,7 @@ struct Panel : std::enable_shared_from_this<Panel> {
         ext->request_resize(s->host, s->width, s->height);
     } else if (type == "release") {
       auto focus = GetFocus();
-      if (focus && (focus == pane || IsChild(pane, focus)))
+      if (!showingMenu && focus && (focus == pane || IsChild(pane, focus)))
         SetFocus(IsWindow(hostFocus) ? hostFocus : GetParent(pane));
     } else if (type == "dismiss") {
       s->error = nullptr;
@@ -479,9 +539,37 @@ struct Panel : std::enable_shared_from_this<Panel> {
     } else if (m.at("rev") != s->rev) {
       // Aimed at a sound that has been replaced meanwhile.
       sendState();
-    } else if (type == "rack") {
+    } else if (type == "hostMenu") {
+      popup(m);
+    } else if (type == "rackParams") {
+      auto &patch = m.at("params");
+      require(patch.is_object() && patch.size() <= rack::Count);
+      std::vector<std::pair<int, float>> edits;
+      for (auto &[id, value] : patch.items()) {
+        int i = rack::paramIndex(id);
+        require(i >= 0);
+        auto &d = rack::defs[i];
+        float x = value;
+        require(x >= d.low && x <= d.high && (!d.stepped() || std::round(x) == x));
+        edits.emplace_back(i, x);
+      }
+      rack::Settings::Read read(s->current->rack.settings);
+      for (auto [i, x] : edits) {
+        sentRack[i] = x;
+        if (read.ptr->params->set(i, x))
+          s->markEdited(Num + i);
+      }
+      s->requestFlush();
+    } else if (type == "rack" || type == "rackEdit") {
       auto &rt = *s->current;
-      rt.rack.settings.publish(m.at("rack"), rt.controls);
+      if (type == "rackEdit") {
+        rt.rack.settings.edit(m.at("patch"), rt.controls);
+      } else {
+        rt.rack.settings.publish(m.at("rack"), rt.controls);
+        auto params = (const clap_host_params_t *)s->host->get_extension(s->host, CLAP_EXT_PARAMS);
+        if (params && params->rescan)
+          params->rescan(s->host, CLAP_PARAM_RESCAN_VALUES);
+      }
       auto ext = (const clap_host_state_t *)s->host->get_extension(s->host, CLAP_EXT_STATE);
       if (ext && ext->mark_dirty)
         ext->mark_dirty(s->host);
@@ -492,10 +580,7 @@ struct Panel : std::enable_shared_from_this<Panel> {
       s->current->values[slot] = sent[slot] = v;
       if (slot < Num) {
         s->markEdited(slot);
-        auto ext = (const clap_host_params_t *)s->host->get_extension(
-            s->host, CLAP_EXT_PARAMS);
-        if (ext && ext->request_flush)
-          ext->request_flush(s->host);
+        s->requestFlush();
       }
     } else if (type == "preset" || type == "rebind") {
       try {

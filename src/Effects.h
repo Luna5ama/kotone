@@ -1,5 +1,6 @@
 #pragma once
 #include "RackConfig.h"
+#include "../instruments/decimate.h"
 
 namespace rack {
 constexpr float pi = 3.14159265f;
@@ -7,10 +8,24 @@ inline float db(float x) { return std::exp2(x / 6.0206f); }
 inline float pole(float hz, float sr) {
   return 1 - std::exp(-2 * pi * hz / sr);
 }
+// At the stops, remove the filter altogether. Ease the last bit of travel
+// out of the audible band instead of summing two phase-shifted responses.
+inline float edgeWeight(float hz, bool lowCut) {
+  float t = std::clamp(lowCut ? (hz - 20) / 10 : (20000 - hz) / 4000, 0.f, 1.f);
+  return t * t * (3 - 2 * t);
+}
+inline float highCutPole(float hz, float sr) {
+  return std::lerp(1.f, pole(hz, sr), edgeWeight(hz, false));
+}
 struct Filter {
   float z = 0;
-  float low(float x, float k) { return z += k * (x - z); }
+  float low(float x, float k) {
+    if (k == 1)
+      return z = x;
+    return z += k * (x - z);
+  }
   float high(float x, float k) { return x - low(x, k); }
+  float lowCut(float x, float k, float weight) { return x - weight * low(x, k); }
 };
 
 // Fractional, causal read taps. Reset invalidates history in constant time.
@@ -93,7 +108,8 @@ struct EchoUnit {
         sr * std::min(4.f, div ? beats[div] * 60 / bpm : v[Time] * .001f);
     if (!delay)
       delay = target;
-    float a = pole(v[EchoLow], sr), b = pole(v[EchoHigh], sr),
+    float a = pole(v[EchoLow], sr), b = highCutPole(v[EchoHigh], sr),
+          lowMix = edgeWeight(v[EchoLow], true),
           slew = pole(12, sr);
     float cross = v[Ping] * .01f;
     for (int i = 0; i < n; i++) {
@@ -104,7 +120,7 @@ struct EchoUnit {
         --phase;
       float tap[2];
       for (int c : {0, 1})
-        tap[c] = lp[c].low(hp[c].high(line[c].tap(lag), a), b);
+        tap[c] = lp[c].low(hp[c].lowCut(line[c].tap(lag), a, lowMix), b);
       float mid = .5f * (out[0][i] + out[1][i]);
       for (int c : {0, 1}) {
         float &x = out[c][i];
@@ -138,6 +154,7 @@ struct Space {
   void run(float *out[], int n, float sr, const float *v) {
     constexpr float times[] = {.0297f, .0371f, .0411f, .0437f};
     float k = pole(v[Damp], sr), bass = pole(v[VerbLow], sr),
+          lowMix = edgeWeight(v[VerbLow], true),
           dif = v[Diffuse] * .007f;
     float decay[4], predelay = v[Pre] * sr * .001f;
     float goal = sr * v[Room] * .01f;
@@ -150,7 +167,7 @@ struct Space {
       size += glide * (goal - size);
       float in[2], y[4];
       for (int c : {0, 1}) {
-        float dry = hp[c].high(out[c][i], bass);
+        float dry = hp[c].lowCut(out[c][i], bass, lowMix);
         in[c] = predelay >= 1 ? pre[c].tap(predelay) : dry;
         pre[c].push(dry);
       }
@@ -192,15 +209,16 @@ struct Shaper {
     }
   }
   void run(float *out[], int n, float sr, const float *v) {
-    float lo = pole(v[LowCut], sr), hi = pole(v[HighCut], sr),
-          cut = pole(v[Tone], sr), block = pole(12, sr);
+    float lo = pole(v[LowCut], sr), hi = highCutPole(v[HighCut], sr),
+          lowMix = edgeWeight(v[LowCut], true),
+          cut = highCutPole(v[Tone], sr), block = pole(12, sr);
     int mode = int(v[Shape]);
     float gain = db(v[Drive]), trim = db(v[Trim]), bias = v[Bias],
           zero = transfer(bias, mode);
     for (int c : {0, 1})
       for (int i = 0; i < n; i++) {
         float &x = out[c][i];
-        float pre = lp[c].low(hp[c].high(x, lo), hi) * gain;
+        float pre = lp[c].low(hp[c].lowCut(x, lo, lowMix), hi) * gain;
         // Evaluate the curve at 2x and decimate with a triangular kernel.
         float half = transfer((pre + last[c]) * .5f + bias, mode) - zero;
         float now = transfer(pre + bias, mode) - zero;
@@ -214,21 +232,73 @@ struct Shaper {
 };
 
 // Topology-preserving state variable filters tolerate moving frequency/Q.
-struct BandFilter {
+// A cut is a cascade of Butterworth sections, low-Q first. Only the final
+// section carries the user's resonance, so it isn't multiplied at each pole.
+struct Section {
   float s1[2]{}, s2[2]{};
-  void run(float *out[], int n, float sr, const float *v) {
+  void run(float *out[], int n, float g, float k, float m0, float m1, float m2) {
+    float a = 1 / (1 + g * (g + k)), b = g * a, d = g * b;
+    for (int c : {0, 1})
+      for (int i = 0; i < n; i++) {
+        float &x = out[c][i], u = x - s2[c], bp = a * s1[c] + b * u,
+              lp = s2[c] + b * s1[c] + d * u;
+        s1[c] = 2 * bp - s1[c];
+        s2[c] = 2 * lp - s2[c];
+        x = m0 * x + m1 * bp + m2 * lp;
+      }
+  }
+};
+constexpr int orders[] = {1, 2, 3, 4, 5, 6, 8, 12, 16};
+inline const auto damping = [] {
+  std::array<std::array<float, 8>, std::size(orders)> table{};
+  for (int i = 0; i < int(std::size(orders)); ++i)
+    for (int j = 0; j < orders[i] / 2; ++j)
+      table[i][j] = 2 * std::sin(pi * (2 * j + 1) / (2 * orders[i]));
+  return table;
+}();
+struct BandFilter {
+  Section stages[8];
+  float single[2]{};
+  int shape = -1, order = 0;
+  void run(float *out[], int n, float sr, const float *v, int slope = 1) {
     int type = int(v[0]);
-    // Blend out over the last fraction of an octave, including at low sample
-    // rates.
-    float mix = type == 3   ? (v[1] - 20) / 5
-                : type == 4 ? (20000 - v[1]) / 4000
-                            : 1;
-    if (type == 5 || mix <= 0) {
-      *this = {};
+    bool cut = type == 3 || type == 4;
+    float mix = cut ? edgeWeight(v[1], type == 3) : 1;
+    int poles = cut ? orders[slope] : 0;
+    if (type == 5 || mix == 0) {
+      if (shape != -1)
+        *this = {};
       return;
     }
-    float g = std::tan(pi * std::min(.48f, v[1] / sr)), k = 1 / v[3],
-          A = db(.5f * v[2]);
+    if (type != shape || poles != order) {
+      *this = {};
+      shape = type;
+      order = poles;
+    }
+    float g = std::tan(pi * std::min(.48f, v[1] / sr));
+    if (cut) {
+      bool hp = type == 3;
+      g = std::clamp(hp ? g * mix : g / mix, 1.e-6f, 1.e4f);
+      if (poles % 2) {
+        float a = g / (1 + g);
+        for (int c : {0, 1})
+          for (int i = 0; i < n; ++i) {
+            float &x = out[c][i], u = a * (x - single[c]);
+            float lp = single[c] + u;
+            single[c] += 2 * u;
+            x = hp ? x - lp : lp;
+          }
+      }
+      for (int j = poles / 2 - 1; j >= 0; --j) {
+        float k = damping[slope][j];
+        if (j == 0)
+          k = poles == 2 ? 1 / v[3] : k * (.70710678f / v[3]);
+        stages[j].run(out, n, g, k, hp ? 1.f : 0.f, hp ? -k : 0.f,
+                      hp ? -1.f : 1.f);
+      }
+      return;
+    }
+    float k = 1 / v[3], A = db(.5f * v[2]);
     float m0 = 1, m1 = 0, m2 = 0;
     switch (type) {
     case 0:
@@ -246,27 +316,14 @@ struct BandFilter {
       m1 = k * (1 - A) * A;
       m2 = 1 - A * A;
       break;
-    case 3:
-      m2 = -std::min(mix, 1.f);
-      m1 = k * m2;
-      break;
-    case 4:
-      m2 = std::min(mix, 1.f);
-      m0 = 1 - m2;
-      break;
     }
-    float a = 1 / (1 + g * (g + k)), b = g * a, d = g * b;
-    for (int c : {0, 1})
-      for (int i = 0; i < n; i++) {
-        float &x = out[c][i], u = x - s2[c], bp = a * s1[c] + b * u,
-              lp = s2[c] + b * s1[c] + d * u;
-        s1[c] = 2 * bp - s1[c];
-        s2[c] = 2 * lp - s2[c];
-        x = m0 * x + m1 * bp + m2 * lp;
-      }
+    stages[0].run(out, n, g, k, m0, m1, m2);
   }
 };
 struct EffectsRack {
+  // Opt-in voices can run the first insert before their own post-processing.
+  int decimateSlot = -1;
+  Decimator decimator{};
   float outputGain = 1;
   ChorusUnit chorus;
   EchoUnit echo;
@@ -288,6 +345,9 @@ struct EffectsRack {
   void clear(int fx) {
     active[fx] = false;
     switch (fx) {
+    case Decimate:
+      decimator = {};
+      break;
     case Chorus:
       chorus.reset();
       break;
@@ -310,13 +370,19 @@ struct EffectsRack {
            const float *v, float bpm) {
     float *out[] = {l, r};
     for (int fx : cfg.order) {
-      if (!cfg.enabled[fx]) {
+      if (!cfg.enabled[fx] ||
+          (fx == Decimate && decimateSlot >= 0 && cfg.decimateFirst)) {
         if (active[fx])
           clear(fx);
         continue;
       }
       active[fx] = true;
       switch (fx) {
+      case Decimate:
+        decimator.set(v[DecimateHz] / sr, sr, v[DecimateMix] * .01f);
+        for (int i = 0; i < n; i++)
+          decimator.tick(l[i], r[i]);
+        break;
       case Chorus:
         chorus.run(out, n, sr, v);
         break;
@@ -331,7 +397,7 @@ struct EffectsRack {
         break;
       case EQ:
         for (int i = 0; i < 6; i++)
-          bands[i].run(out, n, sr, v + Band + 4 * i);
+          bands[i].run(out, n, sr, v + Band + 4 * i, int(v[Slope + i]));
         break;
       }
     }

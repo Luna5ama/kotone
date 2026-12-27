@@ -69,10 +69,14 @@ enum Param {
   Trim,
   DirtMix,
   Band,
-  Count = Band + 6 * 4
+  DecimateHz = Band + 6 * 4,
+  DecimateMix,
+  // Indices double as stable host IDs. Append new controls after these.
+  Slope,
+  Count = Slope + 6
 };
-enum Fx { Chorus, Delay, Reverb, Dirt, EQ, Effects };
-constexpr Text names[] = {"chorus", "delay", "reverb", "drive", "eq"};
+enum Fx { Chorus, Delay, Reverb, Dirt, EQ, Decimate, Effects };
+constexpr Text names[] = {"chorus", "delay", "reverb", "drive", "eq", "decimate"};
 constexpr Text sources[] = {"ENV 1", "ENV 2", "LFO 1",    "LFO 2", "A",    "B",
                             "C",     "D",     "Velocity", "Key",   "Wheel"};
 constexpr float beats[] = {0,   .125f, 1.f / 6, .25f, .375f, 1.f / 3,
@@ -83,13 +87,25 @@ struct Def {
   float low, high, initial;
   bool log = false;
   std::vector<std::string> labels{};
+  bool stepped() const {
+    return !labels.empty() || id == "length" || id == "voices";
+  }
   float norm(float x) const {
     return log ? std::log(x / low) / std::log(high / low)
                : (x - low) / (high - low);
   }
   float real(float x) const {
     float y = log ? low * std::pow(high / low, x) : low + (high - low) * x;
-    return labels.empty() ? y : std::round(y);
+    return stepped() ? std::round(y) : y;
+  }
+  // Match the knob travel for logarithmic controls. Linear and stepped
+  // parameters use their physical ranges in CLAP.
+  double hostValue(float value) const { return log ? norm(value) : value; }
+  float fromHost(double x) const {
+    if (log)
+      return std::clamp(real(float(std::clamp(x, 0., 1.))), low, high);
+    float value = std::clamp(float(x), low, high);
+    return stepped() ? std::round(value) : value;
   }
 };
 inline const auto defs = [] {
@@ -151,10 +167,10 @@ inline const auto defs = [] {
        false,
        {"Soft", "Clip", "Tube", "Fold", "Crush", "Fat"}},
       {"drive", 0, 48, 10},
-      {"lowCut", 20, 5000, 30, true},
-      {"highCut", 200, 20000, 18000, true},
+      {"lowCut", 20, 5000, 20, true},
+      {"highCut", 200, 20000, 20000, true},
       {"bias", -1, 1, 0},
-      {"tone", 200, 20000, 15000, true},
+      {"tone", 200, 20000, 20000, true},
       {"trim", -36, 6, -6},
       {"dirtMix", 0, 100, 70}};
   int band = 0;
@@ -174,9 +190,53 @@ inline const auto defs = [] {
     d.push_back(
         {id + "Q", .15f, 18, band == 1 || band == 6 ? .707107f : .8f, true});
   }
+  d.push_back({"decimateHz", 8, 32768, 5383, true});
+  d.push_back({"decimateMix", 0, 100, 100});
+  for (int i = 1; i <= 6; ++i)
+    d.push_back({"eq" + std::to_string(i) + "Slope", 0, 8, 1, false,
+                 {"6 dB/oct", "12 dB/oct", "18 dB/oct", "24 dB/oct",
+                  "30 dB/oct", "36 dB/oct", "48 dB/oct", "72 dB/oct",
+                  "96 dB/oct"}});
   require(d.size() == Count);
   return d;
 }();
+
+inline int paramIndex(const std::string &id) {
+  for (int i = 0; i < Count; ++i)
+    if (defs[i].id == id)
+      return i;
+  return -1;
+}
+
+inline std::string paramName(int index) {
+  static constexpr Text labels[] = {
+      "Arp Rate", "Arp Feel", "Arp Gate", "Arp Pattern", "Arp Octaves",
+      "Arp Swing", "Arp Spread", "Arp Steps", "Voicing", "Glide", "Glide Curve",
+      "ENV 1 Attack", "ENV 1 Decay", "ENV 1 Sustain", "ENV 1 Release",
+      "ENV 2 Attack", "ENV 2 Decay", "ENV 2 Sustain", "ENV 2 Release",
+      "LFO 1 Rate", "LFO 1 Shape", "LFO 1 Phase", "LFO 1 Sync",
+      "LFO 2 Rate", "LFO 2 Shape", "LFO 2 Phase", "LFO 2 Sync",
+      "Level", "Pan", "Pitch",
+      "Chorus Rate", "Chorus Delay", "Chorus Depth", "Chorus Stereo",
+      "Chorus Voices", "Chorus Feedback", "Chorus Mix",
+      "Delay Time", "Delay Sync", "Delay Feedback", "Delay Ping Pong",
+      "Delay Low Cut", "Delay High Cut", "Delay Wow", "Delay Mix",
+      "Reverb Size", "Reverb Pre-delay", "Reverb Decay", "Reverb Damping",
+      "Reverb Diffusion", "Reverb Low Cut", "Reverb Stereo", "Reverb Mix",
+      "Distortion Shape", "Distortion Drive", "Distortion Pre Low Cut",
+      "Distortion Pre High Cut", "Distortion Bias", "Distortion Tone",
+      "Distortion Output", "Distortion Mix"};
+  static_assert(std::size(labels) == Band);
+  if (index < Band)
+    return labels[index];
+  if (index == DecimateHz || index == DecimateMix)
+    return index == DecimateHz ? "Decimate Clock" : "Decimate Mix";
+  static constexpr Text fields[] = {"Type", "Frequency", "Gain", "Q"};
+  bool slope = index >= Slope;
+  int band = slope ? index - Slope : (index - Band) / 4;
+  return "EQ " + std::to_string(band + 1) + " " +
+         (slope ? "Slope" : fields[(index - Band) % 4]);
+}
 
 inline Json describe() {
   Json a = Json::array();
@@ -191,6 +251,24 @@ inline Json describe() {
 }
 
 using Values = std::array<float, Count>;
+// Audio automation and panel drags update only these scalars. Structural
+// edits reuse the same cells, so changing a route can't rewind automation.
+struct Parameters {
+  std::array<std::atomic<float>, Count> values{};
+  std::atomic<uint64_t> revision{};
+  explicit Parameters(const Values &base) {
+    for (int i = 0; i < Count; ++i)
+      values[i] = base[i];
+  }
+  float get(int i) const { return values[i].load(std::memory_order_relaxed); }
+  bool set(int i, float value) {
+    if (get(i) == value)
+      return false;
+    values[i].store(value, std::memory_order_relaxed);
+    revision.fetch_add(1, std::memory_order_release);
+    return true;
+  }
+};
 struct Step {
   bool on = true;
   int pitch = 0;
@@ -205,8 +283,10 @@ struct Config {
   Json data;
   uint64_t revision = 0;
   Values base{};
+  std::shared_ptr<Parameters> params;
   std::array<Step, 64> steps{};
-  std::array<int, Effects> order{Dirt, Chorus, EQ, Delay, Reverb};
+  std::array<int, Effects> order{Dirt, Chorus, Decimate, EQ, Delay, Reverb};
+  bool decimateFirst = false;
   bool enabled[Effects]{}, protect = false;
   std::vector<Route> routes;
 
@@ -242,7 +322,8 @@ struct Config {
     }
     if (j.contains("order")) {
       auto &list = j.at("order");
-      require(list.is_array() && list.size() == Effects);
+      // Pre-0.6.3 projects store a permutation of the original five effects.
+      require(list.is_array() && (list.size() == Decimate || list.size() == Effects));
       bool used[Effects]{};
       int i = 0;
       for (auto &item : list) {
@@ -252,19 +333,27 @@ struct Config {
         used[fx] = true;
         order[i++] = fx;
       }
+      if (i == Decimate) {
+        require(!used[Decimate]);
+        order[i] = Decimate;
+      }
     }
     protect = j.value("protect", false);
     auto active = j.value("enabled", Json::object());
     for (int i = 0; i < Effects; ++i)
       enabled[i] = active.value(names[i], false);
+    for (int fx : order)
+      if (enabled[fx]) {
+        decimateFirst = fx == Decimate;
+        break;
+      }
     auto index = [&](const std::string &id, bool input) {
       if (input)
         for (int i = 0; i < int(std::size(sources)); ++i)
           if (id == sources[i])
             return -1 - i;
-      for (int i = 0; i < Count; ++i)
-        if (id == defs[i].id)
-          return i;
+      if (int i = paramIndex(id); i >= 0)
+        return i;
       for (int i = 0; i < int(controls.size()); ++i)
         if (id == "@" + controls[i].identity)
           return Count + i;
@@ -306,10 +395,29 @@ public:
     ~Read() { --owner.readers; }
     Read(const Read &) = delete;
   };
-  Json save() const { return Read(*this).ptr->data; }
+  Json save() const {
+    Read read(*this);
+    auto &cfg = *read.ptr;
+    Json result = cfg.data;
+    for (int i = 0; i < Count; ++i) {
+      auto v = cfg.params->get(i);
+      if (v != cfg.base[i])
+        result["params"][defs[i].id] = v;
+    }
+    return result;
+  }
   template <class Controls>
-  void publish(const Json &j, const Controls &controls) {
+  void edit(const Json &patch, const Controls &controls) {
+    require(patch.is_object() && !patch.contains("params"));
+    auto next = current->data;
+    next.update(patch);
+    publish(next, controls, current->params);
+  }
+  template <class Controls>
+  void publish(const Json &j, const Controls &controls,
+               std::shared_ptr<Parameters> params = {}) {
     auto next = std::make_unique<Config>(j, controls);
+    next->params = params ? std::move(params) : std::make_shared<Parameters>(next->base);
     next->revision = ++revision;
     retired.push_back(std::move(current));
     current = std::move(next);

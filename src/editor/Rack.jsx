@@ -1,11 +1,14 @@
-import { createContext, useContext, useState, useRef, useEffect } from "react";
+import { createContext, useContext, useState, useRef, useEffect, useMemo } from "react";
+import { Choice, useParamActions } from "./Interaction.jsx";
 import css from "./rack.css";
 
 const zh = navigator.language.toLowerCase().startsWith("zh");
 const tr = (en, cn) => (zh ? cn : en);
 const tabs = ["Instrument", "Sequencer", "Effects", "Modulation"];
 const titles = zh ? ["乐器", "琶音与滑奏", "效果链", "调制"] : tabs;
-const fxNames = { chorus: "Chorus", drive: "Distortion", eq: "EQ", delay: "Delay", reverb: "Reverb" };
+const fxNames = {
+  chorus: "Chorus", drive: "Distortion", decimate: "Decimate", eq: "EQ", delay: "Delay", reverb: "Reverb",
+};
 const groups = {
   Arp: "mode rate feel octaves length gate swing spread",
   Voice: "voice glide curve pitch level pan",
@@ -13,13 +16,14 @@ const groups = {
   Delay: "division time feedback ping echoLow echoHigh wow echoMix",
   Reverb: "room pre tail damp diffuse verbLow verbWidth verbMix",
   Distortion: "shape drive lowCut highCut bias tone trim dirtMix",
+  Decimate: "decimateHz decimateMix",
   "ENV 1": "attack decay sustain release",
   "ENV 2": "attack2 decay2 sustain2 release2",
   "LFO 1": "wave speed phase sync",
   "LFO 2": "wave2 speed2 phase2 sync2",
 };
 for (let i = 1; i <= 6; i++)
-  groups["EQ " + i] = ["Type", "Freq", "Gain", "Q"].map((k) => "eq" + i + k).join(" ");
+  groups["EQ " + i] = ["Type", "Freq", "Gain", "Q", "Slope"].map((k) => "eq" + i + k).join(" ");
 const labels = {
   mode: "Pattern",
   rate: "Rate",
@@ -66,6 +70,8 @@ const labels = {
   tone: "Tone",
   trim: "Output",
   dirtMix: "Mix",
+  decimateHz: "Clock",
+  decimateMix: "Mix",
   attack: "Attack",
   decay: "Decay",
   sustain: "Sustain",
@@ -77,12 +83,12 @@ const labels = {
 };
 const units = {
   ms: "glide chDelay depth time wow pre attack decay release",
-  Hz: "chRate echoLow echoHigh damp verbLow lowCut highCut tone speed Freq",
+  Hz: "chRate echoLow echoHigh damp verbLow lowCut highCut tone decimateHz speed Freq",
   dB: "drive trim level Gain",
   "°": "phase width",
   st: "pitch",
   s: "tail",
-  "%": "swing gate spread pan chFeed chMix feedback ping echoMix room diffuse verbWidth verbMix dirtMix sustain",
+  "%": "swing gate spread pan chFeed chMix feedback ping echoMix room diffuse verbWidth verbMix dirtMix decimateMix sustain",
 };
 const short = (id) => id.replace(/^eq\d/, "").replace(/2$/, "");
 const name = (id) => labels[short(id)] || short(id);
@@ -105,9 +111,10 @@ function Param({ id }) {
     (id === "time" && v.division) || (id === "speed" && v.sync) || (id === "speed2" && v.sync2);
   const d = defs[id],
     x = v[id],
-    pos = norm(d, x),
+    pos = clamp(norm(d, x)),
     links = routes.filter((r) => r.to === id);
   const drag = useRef(null);
+  const [draft, setDraft] = useState(null);
   const whole = ["length", "voices"].includes(id);
   const update = (y) => {
     const patch = { [id]: clamp(whole ? Math.round(y) : +y.toPrecision(5), d.min, d.max) };
@@ -121,6 +128,12 @@ function Param({ id }) {
     choices = ["Off", "Up", "Down", "Up/down", "Down/up", "Played", "Random", "Chord"];
   if (!zh && id === "feel") choices = ["Straight", "Dotted", "Triplet"];
   const title = name(id);
+  const actions = useParamActions({ target: { param: id }, reset: () => update(d.init), link: () => link(id) });
+  const zero = d.min < 0 && d.max > 0 ? norm(d, 0) : 0;
+  const off = ((["lowCut", "verbLow", "echoLow"].includes(id) ||
+    (id.endsWith("Freq") && v[id.replace("Freq", "Type")] === 3)) && x === d.min) ||
+    ((["highCut", "echoHigh", "tone"].includes(id) ||
+    (id.endsWith("Freq") && v[id.replace("Freq", "Type")] === 4)) && x === d.max);
   const amount = links.reduce(
     ([a, b], r) => [
       a + r.offset - (r.direction === 0 ? 0 : r.depth),
@@ -136,10 +149,7 @@ function Param({ id }) {
       title={
         inactive ? tr("Select Free in Sync to use this dial", "将 Sync 切到 Free 后使用此旋钮") : undefined
       }
-      onContextMenu={(e) => {
-        e.preventDefault();
-        link(id);
-      }}
+      {...actions}
     >
       <button
         className="kr-link"
@@ -150,13 +160,8 @@ function Param({ id }) {
         {title} <span>{links.length || "+"}</span>
       </button>
       {choices.length ? (
-        <select aria-label={title} value={Math.round(x)} onChange={(e) => update(+e.target.value)}>
-          {choices.map((label, i) => (
-            <option key={i} value={d.min + i}>
-              {label}
-            </option>
-          ))}
-        </select>
+        <Choice label={title} value={Math.round(x)} onChange={(value) => update(+value)}
+          options={choices.map((label, i) => ({ value: d.min + i, label }))} />
       ) : (
         <>
           <svg
@@ -166,6 +171,7 @@ function Param({ id }) {
             role="slider"
             aria-label={title}
             aria-valuenow={x}
+            aria-valuetext={off ? "Off" : x + " " + unit(id)}
             aria-valuemin={d.min}
             aria-valuemax={d.max}
             onDoubleClick={() => update(d.init)}
@@ -178,19 +184,26 @@ function Param({ id }) {
             onPointerUp={() => (drag.current = null)}
             onLostPointerCapture={() => (drag.current = null)}
             onPointerMove={(e) => {
-              if (drag.current)
-                move(drag.current[1] + (drag.current[0] - e.clientY) / (e.shiftKey ? 1100 : 130));
+              if (drag.current) {
+                const [y, start] = drag.current;
+                const next = clamp(start + (y - e.clientY) / (e.shiftKey ? 1100 : 150));
+                drag.current = [e.clientY, next];
+                move(next);
+              }
             }}
             onKeyDown={(e) => {
-              if (["ArrowUp", "ArrowRight", "ArrowDown", "ArrowLeft"].includes(e.key)) {
+              if (e.key === "Home" || e.key === "End") {
+                e.preventDefault();
+                update(e.key === "Home" ? d.min : d.max);
+              } else if (["ArrowUp", "ArrowRight", "ArrowDown", "ArrowLeft"].includes(e.key)) {
                 e.preventDefault();
                 const sign = ["ArrowUp", "ArrowRight"].includes(e.key) ? 1 : -1;
-                whole ? update(x + sign) : move(pos + sign * 0.01);
+                whole ? update(x + sign) : move(pos + sign * (e.shiftKey ? 0.001 : 0.01));
               }
             }}
           >
             <path d={arc(0, 1)} stroke="var(--rail)" />
-            <path d={arc(0, pos)} stroke="var(--accent)" />
+            {pos !== zero && <path d={arc(Math.min(zero, pos), Math.max(zero, pos))} stroke="var(--accent)" />}
             {links.length > 0 && (
               <path
                 d={arc(clamp(amount[0]), clamp(amount[1]), 25)}
@@ -201,26 +214,32 @@ function Param({ id }) {
             <circle cx="27" cy="27" r="16" fill="var(--face)" stroke="var(--rail)" />
             <path d={"M" + point(pos, 9) + "L" + point(pos, 15)} stroke="currentColor" />
           </svg>
-          <div className="kr-read">
+          <div className="kr-read" data-off={off} title={off ? tr("Filter bypassed", "滤波器已旁通") : undefined}>
             <input
               aria-label={title + " value"}
               type="number"
-              key={x}
-              defaultValue={+x.toPrecision(4)}
+              step="any"
+              value={draft ?? +x.toPrecision(5)}
+              onFocus={(e) => {
+                setDraft(String(+x.toPrecision(5)));
+                e.target.select();
+              }}
+              onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") e.target.blur();
                 if (e.key === "Escape") {
-                  e.target.value = x;
+                  e.target.value = "";
                   e.target.blur();
                 }
               }}
               onBlur={(e) => {
                 const y = e.target.valueAsNumber;
-                if (Number.isFinite(y) && y !== +x.toPrecision(4)) update(y);
-                e.target.value = x;
+                if (Number.isFinite(y) && y !== +x.toPrecision(5)) update(y);
+                setDraft(null);
               }}
             />
-            {unit(id)}
+            <span>{unit(id)}</span>
+            {off && <b>OFF</b>}
           </div>
           {links.length > 0 && <span className="kr-meter" data-meter={id} />}
         </>
@@ -234,7 +253,15 @@ function Group({ id }) {
     <div className="kr-controls">
       {groups[id]
         .split(" ")
-        .filter((k) => !k.endsWith("Gain") || v[k.replace("Gain", "Type")] < 3)
+        .filter((k) => {
+          if (!k.startsWith("eq")) return true;
+          const type = v[k.slice(0, 3) + "Type"];
+          if (k.endsWith("Type")) return true;
+          if (type === 5) return false;
+          if (k.endsWith("Gain")) return type < 3;
+          if (k.endsWith("Slope")) return type >= 3;
+          return !k.endsWith("Q") || type < 3 || v[k.slice(0, 3) + "Slope"] !== 0;
+        })
         .map((k) => (
           <Param key={k} id={k} />
         ))}
@@ -483,6 +510,16 @@ function Plot({ lines }) {
 }
 function Shape({ id }) {
   const { v } = useContext(ctx);
+  if (id === "decimate") {
+    const ticks = v.decimateHz * 0.004;
+    const wave = (x) => 0.85 * Math.sin(4 * Math.PI * x);
+    return (
+      <Plot lines={[(x) => {
+        const held = wave(Math.floor(x * ticks) / ticks);
+        return wave(x) + (held - wave(x)) * v.decimateMix / 100;
+      }]} />
+    );
+  }
   if (id === "chorus")
     return (
       <Plot
@@ -533,11 +570,12 @@ function Shape({ id }) {
 }
 function Effects() {
   const { rack, edit } = useContext(ctx);
-  const [selected, select] = useState("drive");
+  const saved = rack.order || ["drive", "chorus", "decimate", "eq", "delay", "reverb"];
+  const order = saved.includes("decimate") ? saved : [...saved, "decimate"];
+  const enabled = rack.enabled || {};
+  const [selected, select] = useState(() => order.find((id) => enabled[id]) || order[0]);
   const [over, hover] = useState(null);
   const target = (e) => document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-fx]")?.dataset.fx;
-  const order = rack.order || ["drive", "chorus", "eq", "delay", "reverb"];
-  const enabled = rack.enabled || {};
   const move = (id, index) => {
     if (!order.includes(id) || index < 0 || index >= order.length) return;
     const next = order.filter((k) => k !== id);
@@ -583,7 +621,7 @@ function Effects() {
               <button disabled={!i} onClick={() => move(k, i - 1)}>
                 ↑
               </button>
-              <button disabled={i === 4} onClick={() => move(k, i + 1)}>
+              <button disabled={i === order.length - 1} onClick={() => move(k, i + 1)}>
                 ↓
               </button>
             </div>
@@ -664,33 +702,16 @@ function SourcePlot({ source }) {
 }
 function Modulation() {
   const { routes, edit, controls, schema, source, select, link } = useContext(ctx);
-  const targets = (
-    <>
-      <optgroup label={titles[0]}>
-        {controls.map((c) => (
-          <option key={c.identity} value={"@" + c.identity}>
-            {c.name}
-          </option>
-        ))}
-      </optgroup>
-      {Object.entries(groups).map(([group, keys]) => (
-        <optgroup key={group} label={group}>
-          {keys.split(" ").map((k) => (
-            <option key={k} value={k}>
-              {group + " · " + name(k)}
-            </option>
-          ))}
-        </optgroup>
-      ))}
-    </>
-  );
-  const dormant = (k) =>
-    k.startsWith("@") &&
-    !controls.some((c) => "@" + c.identity === k) && (
-      <option value={k}>
-        {tr("Inactive", "休眠")} · {k.slice(1, 42)}
-      </option>
-    );
+  const targets = useMemo(() => [
+    ...controls.map((c) => ({ group: titles[0], value: "@" + c.identity, label: c.name })),
+    ...Object.entries(groups).flatMap(([group, keys]) =>
+      keys.split(" ").map((k) => ({ group, value: k, label: group + " · " + name(k) }))),
+  ], [controls]);
+  const inputs = useMemo(() => [
+    ...schema.sources.map((k) => ({ value: k, label: k.length === 1 ? "Step " + k : k })), ...targets,
+  ], [schema, targets]);
+  const options = (list, k) => k.startsWith("@") && !list.some((o) => o.value === k)
+    ? [{ value: k, label: tr("Inactive", "休眠") + " · " + k.slice(1, 42) }, ...list] : list;
   return (
     <>
       <div className="kr-section">
@@ -713,8 +734,8 @@ function Modulation() {
       {!routes.length && (
         <p>
           {tr(
-            "Use + above any dial or right-click an instrument control to assign a source.",
-            "点旋钮名称旁的 + 或右击乐器参数，即可分配调制源。",
+            "Middle-click a control or select + to assign a source. Right-click for host automation.",
+            "中键点击参数或点名称旁的 + 添加调制。右键打开宿主参数菜单。",
           )}
         </p>
       )}
@@ -725,20 +746,11 @@ function Modulation() {
         return (
           <div className="kr-route kr-section" data-route={i} key={i}>
             <div className="kr-row">
-              <select aria-label="Source" value={r.from} onChange={(e) => update({ from: e.target.value })}>
-                {schema.sources.map((k) => (
-                  <option key={k} value={k}>
-                    {k.length === 1 ? "Step " + k : k}
-                  </option>
-                ))}
-                {dormant(r.from)}
-                {targets}
-              </select>{" "}
+              <Choice wide label="Source" value={r.from} options={options(inputs, r.from)}
+                onChange={(from) => update({ from })} />
               →
-              <select aria-label="Target" value={r.to} onChange={(e) => update({ to: e.target.value })}>
-                {dormant(r.to)}
-                {targets}
-              </select>
+              <Choice wide label="Target" value={r.to} options={options(targets, r.to)}
+                onChange={(to) => update({ to })} />
               <button aria-label="Remove" onClick={() => edit({ routes: routes.filter((_, j) => i !== j) })}>
                 ×
               </button>
@@ -777,6 +789,11 @@ export function Studio({ state, send, children, scroll }) {
     [tab, open] = useState(0),
     [step, setStep] = useState(-1);
   const [source, select] = useState("ENV 1");
+  const [clock, setClock] = useState({ tempo: state.tempo, rate: state.rate });
+  useEffect(() => {
+    save(state.rack);
+    setClock({ tempo: state.tempo, rate: state.rate });
+  }, [state.rack, state.tempo, state.rate]);
   const [confirm, ask] = useState(false);
   useEffect(() => {
     if (confirm) {
@@ -796,7 +813,14 @@ export function Studio({ state, send, children, scroll }) {
   useEffect(paint);
   useEffect(() => {
     const receive = ({ data }) => {
-      if (data.type !== "cursor" || data.rev !== rev) return;
+      if (data.rev !== rev) return;
+      if (data.type === "rackValues") {
+        setClock({ tempo: data.tempo, rate: data.rate });
+        if (data.params)
+          save((old) => ({ ...old, params: { ...old.params, ...data.params } }));
+        return;
+      }
+      if (data.type !== "cursor") return;
       setStep(data.step);
       live.current = data.live || {};
       paint();
@@ -805,13 +829,17 @@ export function Studio({ state, send, children, scroll }) {
     return () => window.chrome.webview.removeEventListener("message", receive);
   }, [rev]);
   const edit = (patch) => {
-    const next = { ...rack, ...patch };
-    save(next);
-    send("rack", { rev, rack: next });
+    save((old) => ({ ...old, ...patch }));
+    send("rackEdit", { rev, patch });
   };
-  const set = (patch) => edit({ params: { ...rack.params, ...patch } });
-  const defs = Object.fromEntries(schema.defs.map((d) => [d.id, d]));
-  const v = { ...Object.fromEntries(schema.defs.map((d) => [d.id, d.init])), ...rack.params };
+  const set = (params) => {
+    save((old) => ({ ...old, params: { ...old.params, ...params } }));
+    send("rackParams", { rev, params });
+  };
+  const defs = useMemo(() => Object.fromEntries(schema.defs.map((d) => [d.id, d])), [schema]);
+  const v = useMemo(() => ({
+    ...Object.fromEntries(schema.defs.map((d) => [d.id, d.init])), ...rack.params,
+  }), [schema, rack.params]);
   const routes = rack.routes || [];
   const switchTo = (i) => {
     ask(false);
@@ -840,7 +868,8 @@ export function Studio({ state, send, children, scroll }) {
         routes,
         source,
         select,
-        sr: state.rate || 48000,
+        sr: clock.rate || 48000,
+        tempo: clock.tempo || 120,
       }}
     >
       <style>{css}</style>

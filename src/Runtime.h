@@ -254,6 +254,10 @@ struct Runtime {
     moduleKey = selected.at("structure").get<std::string>();
     auto &defs = pack.at("controls");
     require(defs.is_array() && defs.size() <= Num);
+    if (pack.at("dsp").value("inlineDecimator", false)) {
+      require(defs.size() + 2 <= Num);
+      rack.fx.decimateSlot = int(defs.size());
+    }
     int dspIndex = 0;
     for (auto &item : defs) {
       // Retired factory controls keep their original ABI positions.

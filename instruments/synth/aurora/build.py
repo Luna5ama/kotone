@@ -333,18 +333,18 @@ def literals(array):
     )
 
 
-def write_header(dest):
+def write_header(dest, voices=PRESETS, strings=PICKS):
     # Only a small set of scalar controls, Fourier twiddles and an FIR.
     # All oscillator cycles are built at run time at the played frequency.
-    tones = [astuple(p.tone) for p in PRESETS]
+    tones = [astuple(p.tone) for p in voices]
     for tone in tones:
         if (
             tuple(map(len, tone[1:12])) != (20, 5, 3, 3, 6, 4, 4, 4, 4, 5, 4)
             or len(tone[-1]) != 4
         ):
             raise ValueError("Incomplete Aurora tone")
-    picks = [astuple(PICKS[p.ident])[:-1] for p in PRESETS]
-    if set(PICKS) != {p.ident for p in PRESETS} or any(len(p[0]) != 6 for p in picks):
+    picks = [astuple(strings[p.ident])[:-1] for p in voices]
+    if set(strings) != {p.ident for p in voices} or any(len(p[0]) != 6 for p in picks):
         raise ValueError("Incomplete Aurora pluck")
     roots = [
         (math.cos(math.tau * i / 512), math.sin(math.tau * i / 512)) for i in range(256)

@@ -47,6 +47,16 @@ const clap_plugin_descriptor_t Descriptor = {CLAP_VERSION,
                                              "Programmable instrument host",
                                              Features};
 constexpr clap_id Base = 2100;
+// Local instrument slots in Runtime::values[Num..] never have host IDs.
+// Append the rack after K128 without reusing any of those storage locations.
+constexpr unsigned HostParams = Num + rack::Count;
+double paramValue(Runtime &rt, unsigned index) {
+  if (index < Num)
+    return rt.values[index];
+  int i = int(index) - Num;
+  rack::Settings::Read read(rt.rack.settings);
+  return rack::defs[i].hostValue(read.ptr->params->get(i));
+}
 struct Instrument {
   clap_plugin_t plugin{};
   const clap_host_t *host;
@@ -54,7 +64,7 @@ struct Instrument {
   std::shared_ptr<Panel> panel;
   double scale = GetDpiForSystem() / 96.;
   bool hostScale = false;
-  int width = int(760 * scale), height = int(600 * scale);
+  int width = int(1280 * scale), height = int(720 * scale);
   void rescale(double next) {
     width = int(std::lround(width * next / scale));
     height = int(std::lround(height * next / scale));
@@ -72,10 +82,15 @@ struct Instrument {
   std::unique_ptr<Runtime> current;
   std::vector<std::unique_ptr<Runtime>> retired;
   // The audio thread normally has no edits to flush. Only exchange words
-  // with pending edits instead of issuing 128 locked writes per audio block.
-  std::atomic<uint64_t> dirty[(Num + 63) / 64]{};
+  // with pending edits instead of a locked write for every parameter.
+  std::atomic<uint64_t> dirty[(HostParams + 63) / 64]{};
   void markEdited(unsigned slot) {
     dirty[slot / 64].fetch_or(uint64_t(1) << (slot % 64));
+  }
+  void requestFlush() {
+    auto ext = (const clap_host_params_t *)host->get_extension(host, CLAP_EXT_PARAMS);
+    if (ext && ext->request_flush)
+      ext->request_flush(host);
   }
   struct Read {
     Instrument &s;
@@ -95,6 +110,8 @@ struct Instrument {
     active = current.get();
   }
   void install(std::unique_ptr<Runtime> next) {
+    for (auto &bits : dirty)
+      bits.store(0);
     retired.push_back(std::move(current));
     current = std::move(next);
     active.store(current.get());
@@ -204,7 +221,7 @@ struct Instrument {
         v.header = {sizeof(v), 0, CLAP_CORE_EVENT_SPACE_ID,
                     CLAP_EVENT_PARAM_VALUE, 0};
         v.param_id = Base + i;
-        v.value = rt.values[i];
+        v.value = paramValue(rt, i);
         v.note_id = v.port_index = v.channel = v.key = -1;
         out->try_push(out, &v.header);
         g.header.type = CLAP_EVENT_PARAM_GESTURE_END;
@@ -223,8 +240,16 @@ struct Instrument {
     }
     if (h->type == CLAP_EVENT_PARAM_VALUE) {
       auto &v = *(const clap_event_param_value_t *)h;
-      if (v.param_id - Base < Num && std::isfinite(v.value))
-        rt.values[v.param_id - Base] = std::clamp(v.value, 0., 1.);
+      unsigned index = v.param_id - Base;
+      if (index >= HostParams || !std::isfinite(v.value))
+        return;
+      if (index < Num)
+        rt.values[index] = std::clamp(v.value, 0., 1.);
+      else {
+        int i = int(index) - Num;
+        rack::Settings::Read read(rt.rack.settings);
+        read.ptr->params->set(i, rack::defs[i].fromHost(v.value));
+      }
     } else if (l) {
       if (h->type <= CLAP_EVENT_NOTE_CHOKE) {
         auto &n = *(const clap_event_note_t *)h;
@@ -314,13 +339,26 @@ const clap_plugin_tail_t tail = {
       return unsigned(obj(p)->rate * (cfg.ptr->enabled[rack::Reverb] ? 30 : 10));
     }};
 const clap_plugin_params_t params = {
-    [](Plugin) -> uint32_t { return Num; },
+    [](Plugin) -> uint32_t { return HostParams; },
     [](Plugin p, uint32_t j, clap_param_info_t *info) {
-      if (j >= Num)
+      if (j >= HostParams)
         return false;
       *info = {};
       info->id = Base + j;
       info->flags = CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_REQUIRES_PROCESS;
+      if (j >= Num) {
+        auto &d = rack::defs[j - Num];
+        auto name = rack::paramName(j - Num);
+        snprintf(info->name, sizeof info->name, "%s", name.c_str());
+        info->min_value = d.hostValue(d.low);
+        info->max_value = d.hostValue(d.high);
+        info->default_value = d.hostValue(d.initial);
+        if (d.stepped())
+          info->flags |= CLAP_PARAM_IS_STEPPED;
+        if (!d.labels.empty())
+          info->flags |= CLAP_PARAM_IS_ENUM;
+        return true;
+      }
       Instrument::Read read(*obj(p));
       auto &rt = *read.data;
       Text name = rt.bindings[j].empty() ? "Free" : "Inactive";
@@ -335,13 +373,22 @@ const clap_plugin_params_t params = {
       return true;
     },
     [](Plugin p, clap_id id, double *v) {
-      if (id - Base >= Num)
+      if (id - Base >= HostParams)
         return false;
       Instrument::Read read(*obj(p));
-      *v = read.data->values[id - Base];
+      *v = paramValue(*read.data, id - Base);
       return true;
     },
     [](Plugin p, clap_id id, double v, char *text, uint32_t n) {
+      if (id - Base >= HostParams || !std::isfinite(v) || !n)
+        return false;
+      if (id - Base >= Num) {
+        auto &d = rack::defs[id - Base - Num];
+        auto x = d.fromHost(v);
+        if (!d.labels.empty())
+          return snprintf(text, n, "%s", d.labels[int(x - d.low)].c_str()) > 0;
+        return snprintf(text, n, "%.6g", x) > 0;
+      }
       Instrument::Read read(*obj(p));
       for (auto &c : read.data->controls)
         if (c.slot == int(id - Base) && !c.steps.empty())
@@ -349,6 +396,23 @@ const clap_plugin_params_t params = {
       return snprintf(text, n, "%.3f", v) > 0;
     },
     [](Plugin p, clap_id id, Text text, double *v) {
+      if (id - Base >= HostParams)
+        return false;
+      if (id - Base >= Num) {
+        auto &d = rack::defs[id - Base - Num];
+        for (size_t i = 0; i < d.labels.size(); ++i)
+          if (d.labels[i] == text) {
+            *v = d.low + double(i);
+            return true;
+          }
+        char *end;
+        double x = strtod(text, &end);
+        if (end == text || *end || !std::isfinite(x) || float(x) < d.low ||
+            float(x) > d.high || (d.stepped() && x != std::round(x)))
+          return false;
+        *v = d.hostValue(float(x));
+        return true;
+      }
       Instrument::Read read(*obj(p));
       for (auto &c : read.data->controls)
         for (size_t i = 0; c.slot == int(id - Base) && i < c.steps.size(); ++i)

@@ -114,7 +114,9 @@ struct Player {
   Key input[128]{}, output[128]{};
   unsigned serial = 0;
   bool pedal = false, tempoSent = false;
-  Values v{};
+  Values v{}, baseParams{};
+  uint64_t paramRevision = 0;
+  bool dry = true;
   float knobs[Num]{};
   double base[Num]{};
   int embedded = -1;
@@ -130,7 +132,7 @@ struct Player {
   }
   template <class Controls>
   void values(const Config &cfg, const Controls &controls) {
-    v = cfg.base;
+    v = baseParams;
     float src[] = {
         env[0].value,
         env[1].value,
@@ -147,7 +149,7 @@ struct Player {
     for (auto &link : cfg.routes) {
       int a = link.from;
       float x = a < 0       ? src[-a - 1]
-                : a < Count ? defs[a].norm(cfg.base[a])
+                : a < Count ? defs[a].norm(baseParams[a])
                             : base[a - Count];
       float amount = link.direction == 2   ? 2 * x - 1
                      : link.direction == 1 ? -x
@@ -346,6 +348,7 @@ struct Rack {
   EffectsRack fx;
   Player play;
   std::atomic<int> cursor{-1};
+  std::atomic<float> tempo{120};
   std::atomic<float> live[Count + Num]{};
   float sampleRate = 0;
   void prepare(float sr) {
@@ -370,7 +373,9 @@ struct Rack {
     auto &s = play;
     // Finish a control interval at a real event or edit, never merely
     // because the host divided the render into smaller buffers.
-    bool changed = cfg.revision != s.revision;
+    auto paramRevision = cfg.params->revision.load(std::memory_order_acquire);
+    bool rackChanged = cfg.revision != s.revision || paramRevision != s.paramRevision;
+    bool changed = rackChanged;
     bool event = key != -1 && !(key == -4 && s.tempoSent && vel == s.bpm);
     for (int i = 0; i < int(controls.size()); i++) {
       double value = slots[controls[i].slot].load();
@@ -384,11 +389,15 @@ struct Rack {
     };
     if (changed || event)
       finish();
-    if (cfg.revision != s.revision) {
+    if (rackChanged) {
       s.revision = cfg.revision;
+      s.paramRevision = paramRevision;
+      for (int i = 0; i < Count; ++i)
+        s.baseParams[i] = cfg.params->get(i);
+      s.dry = cfg.data.empty() && s.baseParams == cfg.base;
       for (int i : {0, 1}) {
-        s.waveParams[i][0] = cfg.base[Wave + 4 * i];
-        s.waveParams[i][1] = cfg.base[Phase + 4 * i];
+        s.waveParams[i][0] = s.baseParams[Wave + 4 * i];
+        s.waveParams[i][1] = s.baseParams[Phase + 4 * i];
       }
     }
     auto send = [&](int k, float a) {
@@ -401,13 +410,17 @@ struct Rack {
       s.change(send);
       if (event)
         s.event(key, vel, send);
+      if (key == -4)
+        tempo.store(s.bpm, std::memory_order_relaxed);
     }
-    if (changed && cfg.data.empty()) {
+    if (changed && s.dry) {
       for (int fxId = 0; fxId < Effects; fxId++)
         if (fx.active[fxId])
           fx.clear(fxId);
     }
-    if (frames && cfg.data.empty() && !s.pattern && !s.voice) {
+    if (frames && s.dry && !s.pattern && !s.voice) {
+      if (fx.decimateSlot >= 0)
+        s.knobs[fx.decimateSlot] = -1.f;
       render(l, r, frames, -1, 0);
       s.advance(int(frames), sr);
       cursor.store(-1, std::memory_order_relaxed);
@@ -422,6 +435,12 @@ struct Rack {
           s.values(cfg, controls);
       }
       int n = int(std::min<unsigned>(s.remaining, frames));
+      if (fx.decimateSlot >= 0) {
+        // Negative Hz bypasses the inline insert, including when reordered
+        // after another active effect. Zero is reserved for older hosts.
+        s.knobs[fx.decimateSlot] = cfg.decimateFirst ? s.v[DecimateHz] : -1.f;
+        s.knobs[fx.decimateSlot + 1] = s.v[DecimateMix] * .01f;
+      }
       s.tune.run(l, r, n, sr, s.v.data(), render);
       float pan =
           std::clamp((s.v[Pan] + s.side * s.v[Spread]) * .01f, -1.f, 1.f);
