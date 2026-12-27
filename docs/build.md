@@ -176,6 +176,18 @@ extern "C" void kotone_v1(void* state, float* left, float* right,
 
 ## 出厂响度
 
+Kotone 新增或修改音色时，逐个校准出厂预设。用 velocity 100 的单音，目标为 −20 LUFS-I（允许 ±1 LU）。普通音色用 MIDI 60，贝斯用 MIDI 36，按住 2 秒再收录 1 秒尾音。测量 48 kHz 立体声插件输出，保留预设效果，关闭外部处理。用固定增益校准，保留力度动态，复测响度和峰值。
+
+桌面版从 0.6.1 起在效果链之后、输出软限幅之前使用每个预设的固定增益 `outputGainDb`。旧快照缺省为 0 dB。发行脚本按乐器 ID 和预设 ID 从 [校准表](../tools/factory_levels.json) 写入增益并启用峰值保护。表中数值是绝对值，重复打包不会累加。新增预设先测量，再将原增益加上目标与实测的差值，重新打包并复测。力度、音高、时值和复音数都会影响实际响度。
+
+安装 pedalboard、mido、numpy 和 pyloudnorm，解压发行包后运行以下检查。传入含分类子目录的整个音色库。偏差超过 1 LU 或采样峰值达到 0 dBFS 时返回失败。
+
+```powershell
+python tools/check_loudness.py Kotone/Kotone.vst3 Kotone/Instruments build/single-note.json
+```
+
+### 声源初始电平
+
 Glass、Piano 和 木鸣 Timber 在立体声输出端使用固定增益。F308、Luce II、萤簧和绒林的构建器调用 `tools/factory.py`。F308 中间模型拟合录音时使用 `--reference-level` 保留参考电平，最终模型再应用出厂设置。D-274 和两款旧版主奏在完整包构建时从源码与本机参数重建，也能单独从已有成品导入。
 
 示例中的 `originals` 指本地原始乐器目录。可单独指定其中任一件。导入器按 ID 识别乐器，保留已有模块。新版默认预设按 `STUDIO` 设置音色和固定输出。F308 的五个预设共享近场标定，包括 Classic。其他乐器的 Classic 保存上一版校准后的默认音色。重复导入不会叠加增益。Luce II、萤簧和绒林的 Dry 保留泛音并关闭共用合唱和空间。
@@ -192,7 +204,7 @@ python tools/factory.py "originals/Ricochet.kotone" "originals/Edge.kotone" --ou
 
 VST3 直接打开 `build/dist/` 下的乐器，网页使用同一份包裁去 Bitcode 的副本。已经保存的工程快照、试听链接中的自定义旋钮和播放器主音量继续生效。D-274 等乐器的资料来源和改动说明见[乐器署名](../instruments/CREDITS.txt)。
 
-### 复测
+### 旧版整曲对照（2026-12-26 前）
 
 按 [F308 验收说明](f308.md)构建测试宿主，准备 Kotone VST3、网页的 Node 依赖和带 ebur128 的 FFmpeg。运行以下命令测量乐器的原始立体声输出。
 
@@ -203,4 +215,4 @@ python tests/factory_bank.py @files
 python tests/loudness.py @files --jobs 4
 ```
 
-测试宿主以 48 kHz、128 帧播放默认预设。校准只采用七首完整 MIDI，避免重复计算《钟》的短版。每首渲染后保留两秒尾音，分别测量综合响度和真峰值。七首等权，综合响度的算术平均目标约为 −28.5 LUFS。结果写入 `build/loudness.json`。校准只改变每件乐器的固定输出增益，单首曲子的响度会随音域、速度、音长和踏板而变化。
+测试宿主以 48 kHz、128 帧播放默认预设。旧版校准只采用七首完整 MIDI，避免重复计算《钟》的短版。每首渲染后保留两秒尾音，分别测量综合响度和真峰值。七首等权，原目标为平均 −28.5 LUFS。现行出厂验收改用单音，整曲仅供回归对照。结果写入 `build/loudness.json`。校准只改变每件乐器的固定输出增益，单首曲子的响度会随音域、速度、音长和踏板而变化。

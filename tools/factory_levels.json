@@ -1,0 +1,136 @@
+{
+  "music.scatter.supersaw-arp.20261225": {
+    "drop": 8.484,
+    "centre": 5.78,
+    "pong": 10.345,
+    "climb": 7.943,
+    "triplet": 7.514,
+    "rush": 6.88,
+    "pulse": 12.077,
+    "clean": 8.337
+  },
+  "music.alloy.drop-midbass.20261225": {
+    "drop": 5.212,
+    "burn": 4.674,
+    "glass": 6.381,
+    "punch": 13.242,
+    "hold": 4.206,
+    "insert": -8.581
+  },
+  "music.ebon.piano-midbass.20261224": {
+    "full": 10.563,
+    "wall": 10.394,
+    "velvet": 11.359,
+    "struck": 18.86,
+    "stab": 12.559,
+    "whole": 11.713,
+    "driven": 8.762
+  },
+  "music.prism.flux.20261226": {
+    "pulse": 11.613,
+    "held": 19.334
+  },
+  "music.prism.trench.20261226": {
+    "pulse": 9.659,
+    "held": 8.902
+  },
+  "org.example.kotone.glass": {
+    "clear": 12.606,
+    "bell": 8.588,
+    "chime": 9.633
+  },
+  "music.prism.cirrus.20261226": {
+    "held": 18.257
+  },
+  "dev.luna5ama.frontline": {
+    "0": 12.055,
+    "1": 12.215,
+    "2": 11.743
+  },
+  "music.prism.flint.20261226": {
+    "held": 12.639
+  },
+  "music.prism.prism.20261226": {
+    "held": 10.202
+  },
+  "music.tutti.orchestra-hit.20261213": {
+    "tutti": 8.042,
+    "disc": 7.736,
+    "cut": 9.031,
+    "stage": 10.003,
+    "pit": 6.633
+  },
+  "music.prism.halo.20261226": {
+    "pulse": 10.875,
+    "held": 19.298
+  },
+  "music.lumegrove.kotone.20261213.e6b802": {
+    "grove": 10.233,
+    "moss": 13.924,
+    "fog": 10.392,
+    "cedar": 10.613,
+    "classic": 10.12,
+    "insert": 10.042
+  },
+  "org.kotone.study.steinway.d274.resonance.202612": {
+    "studio": 11.457,
+    "0": 11.409,
+    "pianist": 9.536
+  },
+  "dev.luna5ama.piano": {
+    "0": 5.938,
+    "1": 5.753,
+    "2": 6.005,
+    "3": 5.809,
+    "classic": 6.838
+  },
+  "dev.luna5ama.piano.demo": {
+    "0": 11.366,
+    "1": 12.633,
+    "2": 9.85
+  },
+  "music.lumereed.kotone.20261213.a71c5b": {
+    "lantern": 12.161,
+    "hush": 11.934,
+    "tide": 8.45,
+    "pebble": 12.723,
+    "classic": 10.56,
+    "insert": 12.372
+  },
+  "dev.luna5ama.frisbee": {
+    "0": 10.474,
+    "1": 10.257,
+    "2": 12.12,
+    "3": 14.603,
+    "4": 11.604,
+    "5": 10.474,
+    "6": 10.307
+  },
+  "org.example.kotone.wire": {
+    "wood": 14.745,
+    "wire": 15.888
+  },
+  "org.kotone.violin.arco.luce.v1": {
+    "arco": 7.321,
+    "cantabile": 6.928,
+    "silk": 7.897,
+    "classic": 7.106,
+    "insert": 7.498
+  },
+  "music.aeria.vocal-pad.20261225": {
+    "veil": 8.846,
+    "inhale": 10.353,
+    "halo": 10.585,
+    "still": 9.748,
+    "close": 10.13
+  },
+  "music.holler.vocal-call.20261225": {
+    "call": 15.5,
+    "close": 16.249,
+    "short": 16.767,
+    "round": 15.753,
+    "choir": 16.422,
+    "straight": 7.319,
+    "reply": 15.141
+  }
+}

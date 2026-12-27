@@ -15,6 +15,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from bank import read_bank, write_bank
 from factory import LEVELS, calibrate
 from factory_rack import configure
+from factory_levels import apply_levels
 from pack import WINDOWS, builtin, cpp_module, encode_module, pack, root
 
 BUILD = root / "build"
@@ -49,6 +50,7 @@ def compile_manifest(entry, out):
         raise ValueError(f"Unknown manifest version in {entry}")
     if data["instrumentId"] in LEVELS:
         configure(data, calibrate(data))
+    apply_levels(data)
     modules = {}
     for struct in data["structures"]:
         key = struct["id"]
@@ -200,12 +202,7 @@ def build_banks(entries, work, dest):
             folder = dest / category
             folder.mkdir(exist_ok=True)
             bank = read_bank(file)
-            with file.open("rb") as stream:
-                zipped = stream.read(2) == b"PK"
-            if zipped:
-                shutil.copyfile(file, folder / file.name)
-            else:
-                write_bank(bank, folder / file.name)
+            write_bank(apply_levels(bank), folder / file.name)
             catalog[file.name] = {"name": bank["name"], "presets": total}
             count += total
     if not names:

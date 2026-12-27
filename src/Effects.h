@@ -267,6 +267,7 @@ struct BandFilter {
   }
 };
 struct EffectsRack {
+  float outputGain = 1;
   ChorusUnit chorus;
   EchoUnit echo;
   Space space;
@@ -334,6 +335,11 @@ struct EffectsRack {
         break;
       }
     }
+    // Calibrate after nonlinear effects so that drive and wet/dry stay intact.
+    if (outputGain != 1)
+      for (auto *channel : out)
+        for (int i = 0; i < n; i++)
+          channel[i] *= outputGain;
     // The factory safety curve must also catch peaks from the stereo returns.
     if (cfg.protect)
       for (auto *channel : out)

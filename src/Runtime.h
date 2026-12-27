@@ -248,6 +248,9 @@ struct Runtime {
     for (auto &p : bank)
       require(p.at("name").is_string() && p.at("id").is_string());
     auto &selected = bank.at(index);
+    float trim = selected.value("outputGainDb", 0.f);
+    require(std::isfinite(trim) && trim >= -60 && trim <= 36);
+    rack.fx.outputGain = rack::db(trim);
     moduleKey = selected.at("structure").get<std::string>();
     auto &defs = pack.at("controls");
     require(defs.is_array() && defs.size() <= Num);
