@@ -35,7 +35,7 @@
       },
       "string": {
         "partials": [0.982, 0.574, 0.352, 0.458, 0.31, 0.19],
-        "edge": 0.264
+        "edge": 0.3099
       },
       "keys": {
         "kick": 0.539,
@@ -61,7 +61,7 @@
       },
       "string": {
         "partials": [1.084, 0.726, 0.29, 0.175, 0.11, 0.12],
-        "edge": 0.0864
+        "edge": 0.1002
       },
       "keys": {
         "kick": -0.303,
@@ -167,7 +167,7 @@
       },
       "string": {
         "partials": [0.505, 0.921, 0.479, 0.877, 0.34, 0.26],
-        "edge": 0.221
+        "edge": 0.2454
       },
       "keys": {
         "kick": 0.191,
@@ -245,7 +245,7 @@
       },
       "string": {
         "partials": [0.633, 0.161, 0.76, 0.307, 0.59, 0.13],
-        "edge": 0.3343
+        "edge": 0.3486
       },
       "keys": {
         "kick": 0.815,
@@ -312,17 +312,17 @@
     },
     "02B": {
       "keys": {
-        "pluckBend": 0.1,
+        "pluckBend": 0.232,
         "pluck": 100,
-        "pluckDecay": 256.72,
-        "pluckRise": 0.68,
-        "pluckTone": 7.968,
-        "pluckWidth": 54.498,
+        "pluckDecay": 236.036,
+        "pluckRise": 3.874,
+        "pluckTone": 4.606,
+        "pluckWidth": 78.894,
         "fade": 253,
         "kick": 0,
         "width": 100,
         "motion": 0,
-        "damping": 67.67
+        "damping": 47.49
       },
       "effects": {
         "voice": [0, 0, 0],
@@ -334,9 +334,9 @@
       },
       "tone": {
         "motion": [5.35, 0, 0, 0],
-        "key_gain": -3.056
+        "key_gain": -3.479
       },
-      "resonance": [0.35599, 1.83107, 1.15653]
+      "resonance": [0.7977, 0.59848, 0.39257]
     },
     "02C": {
       "keys": {
@@ -389,17 +389,17 @@
     },
     "03B": {
       "keys": {
-        "pluckBend": -0.321,
+        "pluckBend": -0.225,
         "pluck": 100,
-        "pluckDecay": 249.363,
-        "pluckRise": 3.121,
-        "pluckTone": -0.9,
-        "pluckWidth": 143.287,
+        "pluckDecay": 258.0,
+        "pluckRise": 0.68,
+        "pluckTone": -0.403,
+        "pluckWidth": 158.0,
         "fade": 372,
         "kick": 0,
         "width": 100,
         "motion": 0,
-        "damping": 108.55
+        "damping": 90.36
       },
       "effects": {
         "voice": [0, 0, 0],
@@ -411,9 +411,9 @@
       },
       "tone": {
         "motion": [5.45, 0, 0, 0],
-        "key_gain": -2.853
+        "key_gain": -2.744
       },
-      "resonance": [0.86667, -0.20726, 0.072]
+      "resonance": [0.63651, 0.04184, 0.53019]
     },
     "03C": {
       "keys": {
@@ -696,17 +696,17 @@
     },
     "08B": {
       "keys": {
-        "pluckBend": 0.176,
+        "pluckBend": 0.554,
         "pluck": 100,
-        "pluckDecay": 229.525,
-        "pluckRise": 6.134,
-        "pluckTone": -1.562,
-        "pluckWidth": 73.224,
+        "pluckDecay": 194.951,
+        "pluckRise": 2.646,
+        "pluckTone": 0.879,
+        "pluckWidth": 96.23,
         "fade": 267,
         "kick": 0,
         "width": 100,
         "motion": 0,
-        "damping": 92.64
+        "damping": 81.0
       },
       "effects": {
         "voice": [0, 0, 0],
@@ -718,9 +718,9 @@
       },
       "tone": {
         "motion": [4.5, 0, 0, 0],
-        "key_gain": -2.629
+        "key_gain": -2.29
       },
-      "resonance": [1.10941, -0.76437, 1.08607]
+      "resonance": [0.90584, -1.08675, 1.18327]
     },
     "08C": {
       "keys": {
@@ -939,17 +939,17 @@
     },
     "11B": {
       "keys": {
-        "pluckBend": 0.02,
-        "pluckWidth": 67.063,
+        "pluckBend": -0.32,
+        "pluckWidth": 56.357,
         "pluck": 100,
-        "pluckDecay": 146.601,
-        "pluckRise": 5.971,
-        "pluckTone": 3.676,
+        "pluckDecay": 125.224,
+        "pluckRise": 2.663,
+        "pluckTone": 6.928,
         "fade": 173,
         "kick": 0,
         "width": 100,
         "motion": 0,
-        "damping": 72.44
+        "damping": 69.88
       },
       "effects": {
         "voice": [0, 0, 0],
@@ -961,9 +961,9 @@
       },
       "tone": {
         "motion": [5.5, 0, 0, 0],
-        "key_gain": -3.216
+        "key_gain": -3.798
       },
-      "resonance": [0.80686, -1.42524, 0.67512]
+      "resonance": [0.81982, -0.18235, 1.08834]
     },
     "11C": {
       "keys": {
