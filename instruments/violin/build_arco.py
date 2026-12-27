@@ -39,7 +39,7 @@ settings = [
 key = "arco"
 manifest = {
     "instrumentId": "org.kotone.violin.arco.luce.v1",
-    "name": "Luce II • Arco Violin",
+    "name": "弦歌  Luce II • Arco Violin",
     "dsp": {"abiVersion": 1, "stateVersion": 1, "portableEntry": True},
     "structures": [{"id": key}],
     "controls": [

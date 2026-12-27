@@ -116,7 +116,7 @@ def run(panel, work, shots, scatter):
     page = panel.page
     title = page.locator("h1")
     source = page.locator("[data-source]")
-    expect(title).to_have_text("Glass FM")
+    expect(title).to_have_text("琉璃 Glass • FM Bells")
     expect(source).to_have_attribute("data-source", "builtin")
     shot(panel, "builtin")
 
@@ -247,7 +247,7 @@ def run(panel, work, shots, scatter):
     copy = work / "玻璃 Glass.kotone"
     shutil.copyfile(work / "Glass.kotone", copy)
     assert panel.tell(copy) == "drop effect 1"
-    expect(title).to_have_text("Glass FM")
+    expect(title).to_have_text("琉璃 Glass • FM Bells")
     expect(source).to_contain_text(copy.name)
     panel.drag(work / "Wire.kotone")
     expect(title).to_have_text("木鸣 Timber")
@@ -280,7 +280,7 @@ def run(panel, work, shots, scatter):
 
     # The first instrument among several files wins.
     panel.drag(work / "note.txt", work / "Glass.kotone", work / "Wire.kotone")
-    expect(title).to_have_text("Glass FM")
+    expect(title).to_have_text("琉璃 Glass • FM Bells")
 
     # Presets, exact values, reset.
     card = page.locator("[data-control]").first
@@ -386,7 +386,7 @@ def run(panel, work, shots, scatter):
     assert panel.tell("park") == "parked"
     (work / "Glass.kotone").write_text(json.dumps(data), encoding="utf8")
     page.wait_for_timeout(450)
-    expect(title).to_have_text("Glass FM")
+    expect(title).to_have_text("琉璃 Glass • FM Bells")
     assert panel.tell("resume") == "resumed"
     expect(title).to_have_text("Glass edited")
     shutil.copyfile(work / "Wire.kotone", work / "Glass.kotone")

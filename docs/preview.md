@@ -2,7 +2,7 @@
 
 ## 在 DAW 中演奏
 
-关闭需要更新的宿主后，将插件目录 Kotone 整个复制到 Windows 的 VST3 目录。常见路径为 `C:\Program Files\Common Files\VST3\Kotone`。格式 2 只需 Kotone.vst3。可选的 LLVM-C.dll 与插件放在同一目录，启用本机 Bitcode 和旧包兼容。保留插件旁的 `Instruments` 文件夹及其中的分类目录和 `library.json`。扫描 VST3 乐器，添加 Kotone，首次打开使用内置 Glass FM。
+关闭需要更新的宿主后，将插件目录 Kotone 整个复制到 Windows 的 VST3 目录。常见路径为 `C:\Program Files\Common Files\VST3\Kotone`。格式 2 只需 Kotone.vst3。可选的 LLVM-C.dll 与插件放在同一目录，启用本机 Bitcode 和旧包兼容。保留插件旁的 `Instruments` 文件夹及其中的分类目录和 `library.json`。扫描 VST3 乐器，添加 Kotone，首次打开使用内置 琉璃  Glass • FM Bells。
 
 点「音色库」按分类筛选，或输入中英文音色名、类别或文件名。点选乐器后，主面板的预设列表会随之切换。每次打开音色库都会重新扫描 `Instruments` 和它的一级子目录。没有索引的文件按文件名显示，根目录里的音色归入「其他」。其他位置的文件仍可拖入或点「打开」载入。
 

@@ -45,8 +45,8 @@ def verify(package):
             search.fill("WIRE")
             expect(timber).to_have_attribute("aria-current", "true")
             search.fill("glass")
-            dialog.get_by_role("button", name=re.compile("Glass FM")).click()
-            expect(page.locator("h1")).to_have_text("Glass FM", timeout=15000)
+            dialog.get_by_role("button", name=re.compile("琉璃 Glass • FM Bells")).click()
+            expect(page.locator("h1")).to_have_text("琉璃 Glass • FM Bells", timeout=15000)
             # Glass and Wire both omit the rack. A manually edited patch must
             # not survive opening Wire, even when no new rack is supplied.
             page.locator('[data-tab="Sequencer"]').click()
@@ -67,8 +67,8 @@ def verify(package):
             expect(page.locator(".kr-power[aria-pressed=true]")).to_have_count(0)
             library.click()
             search.fill("glass")
-            dialog.get_by_role("button", name=re.compile("Glass FM")).click()
-            expect(page.locator("h1")).to_have_text("Glass FM")
+            dialog.get_by_role("button", name=re.compile("琉璃 Glass • FM Bells")).click()
+            expect(page.locator("h1")).to_have_text("琉璃 Glass • FM Bells")
             # Unindexed legacy banks remain accessible. Failure keeps the sound.
             legacy = work / "Instruments/Legacy.kotone"
             shutil.copy(work / "Instruments/Plucks/Wire.kotone", legacy)
@@ -79,7 +79,7 @@ def verify(package):
             legacy.unlink()
             row.click()
             expect(page.locator(".fui-MessageBar")).to_contain_text("Legacy.kotone")
-            expect(page.locator("h1")).to_have_text("Glass FM")
+            expect(page.locator("h1")).to_have_text("琉璃 Glass • FM Bells")
     print("Library discovery, filtering, search and switching passed")
 
 

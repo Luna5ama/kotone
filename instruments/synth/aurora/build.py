@@ -304,7 +304,7 @@ def manifest(direct_20=False):
     bank = apply_levels(
         {
             "formatVersion": 2,
-            "name": "极光  Aurora • Drop Leads",
+            "name": "极光  Aurora • EDM Leads",
             "instrumentId": ID,
             "dsp": {"abiVersion": 1, "stateVersion": 1, "portableEntry": True},
             "controls": knobs,

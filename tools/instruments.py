@@ -39,7 +39,7 @@ def piano(controls, bank, include, dest, *, wasm_only=False):
     m = {
         "formatVersion": 2,
         "instrumentId": "dev.luna5ama.piano.demo",
-        "name": "Piano",
+        "name": "素音  Ivory • Acoustic Piano",
         "controls": controls,
         "defaultPreset": "0",
         "presets": presets,

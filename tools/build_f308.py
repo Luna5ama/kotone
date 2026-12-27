@@ -515,7 +515,7 @@ def package(output, wasm_only=False, reference_level=False, *, direct=False):
     manifest = {
         "formatVersion": 2,
         "instrumentId": "dev.luna5ama.piano",
-        "name": "F308 Model",
+        "name": "穹音  F308 • Concert Grand",
         "controls": controls,
         "defaultPreset": "0",
         "presets": [

@@ -87,7 +87,7 @@ BANK = [
 def manifest():
     return {
         "formatVersion": 2,
-        "name": "沉键  Ebon • Piano Midbass",
+        "name": "沉键  Ebon • Hammer Bass",
         "instrumentId": "music.ebon.piano-midbass.20261224",
         "dsp": {"abiVersion": 1, "stateVersion": 1, "portableEntry": True},
         "controls": [

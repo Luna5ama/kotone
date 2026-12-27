@@ -1,4 +1,4 @@
-# 极光 Aurora · Drop Leads
+# 极光 Aurora · EDM Leads
 
 `Leads/Aurora.kotone` 是一件可演奏的合成乐器。前 11 个预设是旋律主体，12 和 13 可另开一轨演奏应答。构建过程只用解析振荡器、音色参数和 Kotone 的效果架，无需参考录音或外部采样库。R3 新增[带音高的拨音层](#pluck-controls)。见[起音验证](#pluck-261227)和[初版记录](#decisions-261226)。
 
