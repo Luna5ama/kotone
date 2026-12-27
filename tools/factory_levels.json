@@ -1,136 +1,136 @@
 {
   "music.scatter.supersaw-arp.20261225": {
-    "drop": 8.484,
-    "centre": 5.78,
-    "pong": 10.345,
-    "climb": 7.943,
-    "triplet": 7.514,
-    "rush": 6.88,
-    "pulse": 12.077,
-    "clean": 8.337
+    "drop": 15.695,
+    "centre": 12.98,
+    "pong": 17.636,
+    "climb": 15.152,
+    "triplet": 14.732,
+    "rush": 14.081,
+    "pulse": 19.281,
+    "clean": 15.57
   },
   "music.alloy.drop-midbass.20261225": {
-    "drop": 5.212,
-    "burn": 4.674,
-    "glass": 6.381,
-    "punch": 13.242,
-    "hold": 4.206,
-    "insert": -8.581
+    "drop": 12.412,
+    "burn": 11.874,
+    "glass": 13.581,
+    "punch": 20.515,
+    "hold": 11.406,
+    "insert": -1.381
   },
   "music.ebon.piano-midbass.20261224": {
-    "full": 10.563,
-    "wall": 10.394,
-    "velvet": 11.359,
-    "struck": 18.86,
-    "stab": 12.559,
-    "whole": 11.713,
-    "driven": 8.762
+    "full": 17.763,
+    "wall": 17.594,
+    "velvet": 18.559,
+    "struck": 26.579,
+    "stab": 20.551,
+    "whole": 18.914,
+    "driven": 15.962
   },
   "music.prism.flux.20261226": {
-    "pulse": 11.613,
-    "held": 19.334
+    "pulse": 18.814,
+    "held": 26.652
   },
   "music.prism.trench.20261226": {
-    "pulse": 9.659,
-    "held": 8.902
+    "pulse": 16.859,
+    "held": 16.102
   },
   "org.example.kotone.glass": {
-    "clear": 12.606,
-    "bell": 8.588,
-    "chime": 9.633
+    "clear": 19.854,
+    "bell": 15.788,
+    "chime": 16.833
   },
   "music.prism.cirrus.20261226": {
-    "held": 18.257
+    "held": 25.457
   },
   "dev.luna5ama.frontline": {
-    "0": 12.055,
-    "1": 12.215,
-    "2": 11.743
+    "0": 19.255,
+    "1": 19.415,
+    "2": 18.943
   },
   "music.prism.flint.20261226": {
-    "held": 12.639
+    "held": 20.109
   },
   "music.prism.prism.20261226": {
-    "held": 10.202
+    "held": 17.402
   },
   "music.tutti.orchestra-hit.20261213": {
-    "tutti": 8.042,
-    "disc": 7.736,
-    "cut": 9.031,
-    "stage": 10.003,
-    "pit": 6.633
+    "tutti": 15.314,
+    "disc": 15.95,
+    "cut": 16.45,
+    "stage": 17.23,
+    "pit": 13.877
   },
   "music.prism.halo.20261226": {
-    "pulse": 10.875,
-    "held": 19.298
+    "pulse": 18.075,
+    "held": 26.549
   },
   "music.lumegrove.kotone.20261213.e6b802": {
-    "grove": 10.233,
-    "moss": 13.924,
-    "fog": 10.392,
-    "cedar": 10.613,
-    "classic": 10.12,
-    "insert": 10.042
+    "grove": 17.638,
+    "moss": 21.434,
+    "fog": 17.592,
+    "cedar": 17.823,
+    "classic": 17.322,
+    "insert": 17.258
   },
   "org.kotone.study.steinway.d274.resonance.202612": {
-    "studio": 11.457,
-    "0": 11.409,
-    "pianist": 9.536
+    "studio": 18.746,
+    "0": 18.702,
+    "pianist": 16.805
   },
   "dev.luna5ama.piano": {
-    "0": 5.938,
-    "1": 5.753,
-    "2": 6.005,
-    "3": 5.809,
-    "classic": 6.838
+    "0": 13.154,
+    "1": 12.968,
+    "2": 13.22,
+    "3": 13.022,
+    "classic": 14.053
   },
   "dev.luna5ama.piano.demo": {
-    "0": 11.366,
-    "1": 12.633,
-    "2": 9.85
+    "0": 18.612,
+    "1": 19.866,
+    "2": 17.086
   },
   "music.lumereed.kotone.20261213.a71c5b": {
-    "lantern": 12.161,
-    "hush": 11.934,
-    "tide": 8.45,
-    "pebble": 12.723,
-    "classic": 10.56,
-    "insert": 12.372
+    "lantern": 19.39,
+    "hush": 19.146,
+    "tide": 15.65,
+    "pebble": 20.063,
+    "classic": 17.765,
+    "insert": 19.61
   },
   "dev.luna5ama.frisbee": {
-    "0": 10.474,
-    "1": 10.257,
-    "2": 12.12,
-    "3": 14.603,
-    "4": 11.604,
-    "5": 10.474,
-    "6": 10.307
+    "0": 17.824,
+    "1": 17.484,
+    "2": 19.575,
+    "3": 22.002,
+    "4": 18.889,
+    "5": 17.824,
+    "6": 17.599
   },
   "org.example.kotone.wire": {
-    "wood": 14.745,
-    "wire": 15.888
+    "wood": 22.254,
+    "wire": 23.441
   },
   "org.kotone.violin.arco.luce.v1": {
-    "arco": 7.321,
-    "cantabile": 6.928,
-    "silk": 7.897,
-    "classic": 7.106,
-    "insert": 7.498
+    "arco": 14.521,
+    "cantabile": 14.128,
+    "silk": 15.097,
+    "classic": 14.306,
+    "insert": 14.698
   },
   "music.aeria.vocal-pad.20261225": {
-    "veil": 8.846,
-    "inhale": 10.353,
-    "halo": 10.585,
-    "still": 9.748,
-    "close": 10.13
+    "veil": 16.047,
+    "inhale": 17.589,
+    "halo": 17.786,
+    "still": 16.948,
+    "close": 17.33
   },
   "music.holler.vocal-call.20261225": {
-    "call": 15.5,
-    "close": 16.249,
-    "short": 16.767,
-    "round": 15.753,
-    "choir": 16.422,
-    "straight": 7.319,
-    "reply": 15.141
+    "call": 22.728,
+    "close": 23.458,
+    "short": 24.572,
+    "round": 23.003,
+    "choir": 23.639,
+    "straight": 14.519,
+    "reply": 22.356
   }
 }

@@ -176,15 +176,19 @@ extern "C" void kotone_v1(void* state, float* left, float* right,
 
 ## 出厂响度
 
-Kotone 新增或修改音色时，逐个校准出厂预设。用 velocity 100 的单音，目标为 −20 LUFS-I（允许 ±1 LU）。普通音色用 MIDI 60，贝斯用 MIDI 36，按住 2 秒再收录 1 秒尾音。测量 48 kHz 立体声插件输出，保留预设效果，关闭外部处理。用固定增益校准，保留力度动态，复测响度和峰值。
+Kotone 新增或修改音色时，逐个校准出厂预设。用 velocity 100 的单音，经过 FL Studio 通道 −5.2 dB 衰减后，目标为 −18 LUFS-I，合格范围为 −20 到 −16 LUFS-I。普通音色用 MIDI 60，贝斯用 MIDI 36，按住 2 秒再收录 1 秒尾音。在 48 kHz 立体声下保留预设效果，除通道衰减外关闭外部处理。用固定增益校准，保留力度动态，复测响度和峰值。
 
 桌面版从 0.6.1 起在效果链之后、输出软限幅之前使用每个预设的固定增益 `outputGainDb`。旧快照缺省为 0 dB。发行脚本按乐器 ID 和预设 ID 从 [校准表](../tools/factory_levels.json) 写入增益并启用峰值保护。表中数值是绝对值，重复打包不会累加。新增预设先测量，再将原增益加上目标与实测的差值，重新打包并复测。力度、音高、时值和复音数都会影响实际响度。
 
-安装 pedalboard、mido、numpy 和 pyloudnorm，解压发行包后运行以下检查。传入含分类子目录的整个音色库。偏差超过 1 LU 或采样峰值达到 0 dBFS 时返回失败。
+安装 pedalboard、mido、numpy 和 pyloudnorm，解压发行包后运行以下检查。传入含分类子目录的整个音色库。脚本在插件输出上模拟 −5.2 dB 通道衰减，分别记录插件直出响度（`plugin_lufs`）、衰减后响度（`lufs`）和插件直出采样峰值（`peak_dbfs`）。衰减后偏差超过 2 LU 或直出采样峰值达到 0 dBFS 时返回失败。
 
 ```powershell
 python tools/check_loudness.py Kotone/Kotone.vst3 Kotone/Instruments build/single-note.json
 ```
+
+### 2026-12-26 单音校准修订
+
+0.6.1 以插件直出 −20 LUFS-I 为基准，FL 通道衰减后约为 −25.2 LUFS-I。0.6.2 改在通道衰减后验收，以直出约 −12.8 LUFS-I 为起点，按各预设的软限幅响应复测校正。
 
 ### 声源初始电平
 

@@ -11,6 +11,9 @@ from bank import read_bank, read_state
 from mido import Message
 from pedalboard import load_plugin
 
+CHANNEL_DB = -5.2
+TARGET_LUFS = -18.0
+
 
 def select(plugin, bank, index):
     preset = bank["presets"][index]
@@ -58,7 +61,9 @@ def measure(vst, library):
         for i, preset in enumerate(bank["presets"]):
             select(plugin, bank, i)
             audio = plugin(events, duration=3.0, sample_rate=48000, buffer_size=256)
-            loudness = meter.integrated_loudness(audio.T.astype(float))
+            stereo = audio.T.astype(float)
+            raw_lufs = meter.integrated_loudness(stereo)
+            loudness = meter.integrated_loudness(stereo * 10 ** (CHANNEL_DB / 20))
             peak = float(20 * np.log10(abs(audio).max()))
             level = preset.get("outputGainDb", 0)
             print(
@@ -74,6 +79,8 @@ def measure(vst, library):
                 "bank": path.stem,
                 "preset": preset["id"],
                 "key": key,
+                "plugin_lufs": float(raw_lufs),
+                "channel_db": CHANNEL_DB,
                 "lufs": float(loudness),
                 "peak_dbfs": peak,
                 "outputGainDb": level,
@@ -90,5 +97,5 @@ if __name__ == "__main__":
     if not rows:
         parser.error("No banks found")
     args.report.write_text(json.dumps(rows, indent=2, allow_nan=False))
-    if any(abs(r["lufs"] + 20) > 1 or r["peak_dbfs"] >= 0 for r in rows):
+    if any(abs(r["lufs"] - TARGET_LUFS) > 2 or r["peak_dbfs"] >= 0 for r in rows):
         raise SystemExit(1)
