@@ -8,6 +8,7 @@ import numpy as np
 from f308_board import BOARD
 from f308_coupling import LAST_KEY, WIDTH
 from factory import calibrate
+from factory_rack import configure
 from pack import cpp_module, pack, root
 
 from instruments import control
@@ -537,7 +538,7 @@ def package(output, wasm_only=False, reference_level=False, *, direct=False):
     if not reference_level:
         calibrate(manifest)
     target = output / "F308 Model.kotone"
-    pack(manifest, {"f308": module}, target)
+    pack(configure(manifest, "F308 Model"), {"f308": module}, target)
     print(target, target.stat().st_size)
 
 

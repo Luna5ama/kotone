@@ -12,6 +12,7 @@ from pedalboard import load_plugin
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from bank import read_bank, read_state
+from factory_rack import configure
 
 ROOT = Path(__file__).resolve().parents[1]
 VST = ROOT / "build/dist/Kotone.vst3"
@@ -25,8 +26,13 @@ def make(path, preset=0, overrides=None, vst=VST):
     knobs = pack["presets"][preset]["values"] | (overrides or {})
     if set(knobs) != {c["id"] for c in pack["controls"]}:
         raise ValueError("Unknown or missing instrument control")
+    # Legacy performance tests also vary the original send values.
+    if overrides and "factoryRack" in pack["dsp"]:
+        pack["presets"][preset]["values"] = knobs
+        configure(pack, pack["dsp"]["factoryRack"])
     v = [0.0] * 256
-    for j, c in enumerate(pack["controls"]):
+    active = [c for c in pack["controls"] if not c.get("retired")]
+    for j, c in enumerate(active):
         x = knobs[c["id"]]
         if c["curve"] != "linear" or not c["min"] <= x <= c["max"]:
             raise ValueError(f"Unsupported value for {c['id']}")

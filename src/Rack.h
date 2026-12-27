@@ -160,7 +160,7 @@ struct Player {
         v[i] = d.real(std::clamp(d.norm(v[i]) + mod[i], 0.f, 1.f));
       }
     for (int i = 0; i < int(controls.size()); i++)
-      knobs[i] =
+      knobs[controls[i].dspIndex] =
           float(controls[i].real(std::clamp(base[i] + mod[Count + i], 0., 1.)));
     if (v[Pattern] && embedded >= 0)
       knobs[embedded] = 0;
@@ -443,9 +443,9 @@ struct Rack {
     cursor.store(s.step, std::memory_order_relaxed);
     for (auto &route : cfg.routes) {
       int i = route.to;
-      float x = i < Count
-                    ? defs[i].norm(s.v[i])
-                    : float(controls[i - Count].normalize(s.knobs[i - Count]));
+      float x = i < Count ? defs[i].norm(s.v[i])
+                          : float(controls[i - Count].normalize(
+                                s.knobs[controls[i - Count].dspIndex]));
       live[i].store(std::clamp(x, 0.f, 1.f), std::memory_order_relaxed);
     }
   }

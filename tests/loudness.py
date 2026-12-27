@@ -68,7 +68,8 @@ def state(path, package):
     presets = data["presets"]
     i = next(i for i, p in enumerate(presets) if p["id"] == data["defaultPreset"])
     values = [0.0] * 256
-    for j, c in enumerate(data["controls"]):
+    active = [c for c in data["controls"] if not c.get("retired")]
+    for j, c in enumerate(active):
         x = presets[i]["values"][c["id"]]
         lo, hi = c["min"], c["max"]
         if not c.get("automatable", True) or not lo <= x <= hi:

@@ -41,7 +41,8 @@ def load(rack, base=base):
         )
     )
     saved = read_state(p.preset_data[52:-48])
-    assert saved["rack"] == (rack or {})
+    preset = base["pack"]["presets"][base["preset"]]
+    assert saved["rack"] == (preset.get("rack", {}) if rack is None else rack)
     assert saved["pack"]["instrumentId"] == base["pack"]["instrumentId"]
 
 
@@ -79,6 +80,12 @@ def frequency(x, start):
 
 dry = play(None)
 assert np.array_equal(dry, play({"enabled": {"delay": False}}))
+flat = {"enabled": {"eq": True}}
+assert np.array_equal(dry, play(flat))
+for key, cutoff, endpoint in [("eq1Freq", 1000, 20), ("eq6Freq", 150, 20000)]:
+    cut = play(dict(flat, params={key: cutoff}))
+    assert abs(dry - cut).max() > 0.01
+    assert np.array_equal(dry, play(dict(flat, params={key: endpoint})))
 effects = ["drive", "chorus", "eq", "delay", "reverb"]
 for fx in effects:
     wet = play({"enabled": {fx: True}, "params": {"eq3Gain": 10}})
@@ -181,16 +188,46 @@ for path in args.vst.parent.glob("Instruments/*/*.kotone"):
     idx = next(
         i for i, row in enumerate(bank["presets"]) if row["id"] == bank["defaultPreset"]
     )
-    vals = [0.0] * 256
-    for i, control in enumerate(bank["controls"]):
-        real = bank["presets"][idx]["values"][control["id"]]
-        lo, hi = control["min"], control["max"]
-        vals[i] = (
-            np.log(real / lo) / np.log(hi / lo)
-            if control["curve"] == "log"
-            else (real - lo) / (hi - lo)
+    active = [c for c in bank["controls"] if not c.get("retired")]
+
+    def select(index):
+        vals = [0.0] * 256
+        for i, control in enumerate(active):
+            real = bank["presets"][index]["values"][control["id"]]
+            lo, hi = control["min"], control["max"]
+            vals[i] = (
+                np.log(real / lo) / np.log(hi / lo)
+                if control["curve"] == "log"
+                else (real - lo) / (hi - lo)
+            )
+        return {"pack": bank, "values": vals, "slots": [""] * 128, "preset": index}
+
+    state = select(idx)
+    for index, preset in enumerate(bank["presets"]):
+        if index == idx and preset.get("rack"):
+            continue
+        load(None, select(index))
+        sample = p(chord, duration=1.25, sample_rate=SR, buffer_size=256)
+        assert np.isfinite(sample).all() and 1e-7 < abs(sample).max() < 2, (
+            path,
+            preset["id"],
         )
-    load(full, {"pack": bank, "values": vals, "slots": [""] * 128, "preset": idx})
+    factory = bank["presets"][idx].get("rack", {})
+    if factory:
+        load(None, state)
+        sound = p(chord, duration=2.4, sample_rate=SR, buffer_size=127)
+        q.preset_data = p.preset_data
+        recalled = q(chord, duration=2.4, sample_rate=SR, buffer_size=256)
+        assert np.allclose(sound, recalled, atol=2e-5), (
+            path,
+            abs(sound - recalled).max(),
+        )
+        assert np.isfinite(sound).all() and 1e-5 < abs(sound).max() < 2, path
+        load({}, state)
+        raw = p(chord, duration=2.4, sample_rate=SR, buffer_size=127)
+        if any(factory.get("enabled", {}).values()):
+            assert abs(raw - sound).max() > 1e-6, path
+    load(full, state)
     x = p(chord, duration=2.4, sample_rate=SR, buffer_size=127)
     peak = abs(x).max()
     print(path.name, "rack peak", peak, flush=True)

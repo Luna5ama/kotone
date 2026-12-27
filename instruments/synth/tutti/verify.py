@@ -77,7 +77,8 @@ def tests(args, tmp):
     ):
         assert not make(**knobs)(line()[0], duration=2.4, sample_rate=48000).any()
     assert not make()([], duration=0.35, sample_rate=48000).any()
-    mono = hit(width=0)
+    # Width controls the source. The rack return has independent stereo width.
+    mono = hit(width=0, hall=0)
     assert np.array_equal(mono[0], mono[1])
     a = hit()
     assert np.array_equal(a, hit(hold=2))

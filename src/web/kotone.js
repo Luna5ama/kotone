@@ -130,7 +130,7 @@ export async function loadInstrument(context, source, presetId) {
       Number.isFinite(max) && min < max && (curve !== "log" || min > 0) &&
       inRange(preset.values?.[id], min, max), "Invalid control " + id);
     indices.set(id, i);
-    return preset.values[id];
+    return controls[i].retired ? 0 : preset.values[id];
   });
 
   const module = await WebAssembly.compile(await wasmBytes(pack, preset.structure));
@@ -176,7 +176,7 @@ export async function loadInstrument(context, source, presetId) {
   }
 
   return {
-    node, name: pack.name, controls, presets, preset,
+    node, name: pack.name, controls: controls.filter(c => !c.retired), presets, preset,
     note(key, velocity, when, live = false) {
       check(Number.isInteger(key) && inRange(key, 0, 127) && inRange(velocity, 0, 1),
         "Invalid note");
@@ -184,7 +184,8 @@ export async function loadInstrument(context, source, presetId) {
     },
     control(id, value, when) {
       const index = indices.get(id);
-      check(index !== undefined && inRange(value, controls[index].min, controls[index].max),
+      check(index !== undefined && !controls[index].retired &&
+        inRange(value, controls[index].min, controls[index].max),
         "Invalid control " + id);
       send(when, -1, value, index);
     },

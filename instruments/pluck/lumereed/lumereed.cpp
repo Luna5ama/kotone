@@ -1,7 +1,6 @@
 // Lume Reed / 萤簧  —  a struck lamella with a light-following synthesizer.
 // Instance memory belongs to the Kotone ABI arena. No samples or wavetables.
 #include <math.h>
-#include "../../ensemble.h"
 
 namespace {
 constexpr float tau = 6.28318530718f;
@@ -176,51 +175,6 @@ struct Voice {
   }
 };
 
-struct Line {
-  float buf[12289], lp, fb;
-  int head, len;
-};
-
-// Scattering junction with unequal delay paths and frequency dependent losses.
-struct Space {
-  Line d[8];
-  float lp, pre;
-  void init(float sr) {
-    const float lengths[] = {.01813f, .02257f, .02771f, .03203f,
-                             .03691f, .04187f, .04859f, .05683f};
-    for (int j = 0; j < 8; j++) {
-      d[j].len = int(limit(sr * lengths[j], 5, 12286)) | 1;
-      d[j].fb = expf(-6.907755f * lengths[j] / 2.23f);
-    }
-    lp = 1 - expf(-tau * 4670 / sr);
-    pre = 1 - expf(-tau * 202 / sr);
-  }
-  float bass;
-  void add(float &l, float &r, float mix) {
-    float in = (l + r) * .5f;
-    bass = clean(bass + pre * (in - bass));
-    float x[8], avg = 0;
-    for (int j = 0; j < 8; j++) {
-      Line &q = d[j];
-      q.lp = clean(q.lp + lp * (q.buf[q.head] - q.lp));
-      x[j] = q.lp;
-      avg += q.lp;
-    }
-    avg *= .25f;
-    float hi = (in - .77f * bass) * .29f;
-    float side = (l - r) * .1f;
-    for (int j = 0; j < 8; j++) {
-      Line &q = d[j];
-      q.buf[q.head] = clean((avg - x[j]) * q.fb + ((j & 1) ? hi : -hi) +
-                            ((j & 2) ? side : -side));
-      if (++q.head == q.len)
-        q.head = 0;
-    }
-    l += mix * .55f * (x[0] + x[2] - x[4] - x[5] + x[7]);
-    r += mix * .55f * (x[1] - x[3] + x[4] - x[6] + x[7]);
-  }
-};
-
 struct Engine {
   Voice voices[poly];
   int active;
@@ -229,11 +183,8 @@ struct Engine {
   float smooth, follow, hitLP, stickLP, brushFall, clickFall, highpass, dp[2];
   float stealL, stealR, stealFall, close, linger;
   Mode board[5];
-  Space space;
-  Ensemble ensemble;
   void init(float sampleRate, const float *knobs) {
     sr = sampleRate;
-    ensemble.init(sr, 235.f, .47f);
     bend = bendGoal = 1;
     for (int i = 0; i < Count; i++)
       p[i] = unit(knobs[i] * .01f);
@@ -252,7 +203,6 @@ struct Engine {
     board[2].set(419.6f, sr, 59, .069f);
     board[3].set(732.7f, sr, 73, .056f);
     board[4].set(1253.f, sr, 113, .046f);
-    space.init(sr);
   }
   void event(int k, float hz, float v, const float *knobs) {
     if (k == -2)
@@ -471,8 +421,6 @@ void render(Engine &e, float *left, float *right, unsigned frames,
     e.dp[1] = clean(e.dp[1] + e.highpass * (r - e.dp[1]));
     l -= e.dp[0];
     r -= e.dp[1];
-    e.ensemble.add(l, r, e.p[Chorus]);
-    e.space.add(l, r, e.p[Room]);
     float output = .312f * e.p[Level];
     left[i] = ceiling(l * output);
     right[i] = ceiling(r * output);

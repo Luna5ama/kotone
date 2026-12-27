@@ -10,14 +10,12 @@ struct Player : Engine {
   Position position[Poly];
 
   void pluckKey(int k, float velocity) {
-    // A slide keeps the current attack, including its place in the stereo field.
-    if (!(mono && count && voice[0].active)) {
-      // Equal excursions on both sides, with different depths on successive hits.
-      constexpr Position spread[] = {
-          {-.90f, -.08f}, {1.f, .20f},   {-.78f, -.01f}, {.98f, .13f},
-          {-1.f, -.20f},  {.78f, .01f},  {-.98f, -.13f}, {.90f, .08f}};
-      position[nextSlot()] = spread[strike++ % (sizeof(spread) / sizeof(Position))];
-    }
+    // Equal excursions on both sides, with different depths on successive hits.
+    constexpr Position spread[] = {
+        {-.90f, -.08f}, {1.f, .20f},  {-.78f, -.01f}, {.98f, .13f},
+        {-1.f, -.20f},  {.78f, .01f}, {-.98f, -.13f}, {.90f, .08f}};
+    position[nextSlot()] =
+        spread[strike++ % (sizeof(spread) / sizeof(Position))];
     note(0, k, velocity);
   }
 
@@ -37,8 +35,7 @@ struct Player : Engine {
       float side = pos.side * (.5f * (x.r - x.l)) + pos.pan * knob[Width] * mid;
       mix.add({mid - side, mid + side});
     }
-    auto x = space.run(mix, knob[Room], knob[Echo]);
-    return {soft(knob[Level] * x.l), soft(knob[Level] * x.r)};
+    return {soft(knob[Level] * mix.l), soft(knob[Level] * mix.r)};
   }
 };
 } // namespace pluck
@@ -53,8 +50,6 @@ extern "C" void kotone_v1(pluck::Player *e, float *l, float *r, unsigned n,
   }
   for (int j = 0; j < pluck::Num; j++)
     e->set(j, p[j], first && j == pluck::Width);
-  if (k == -4)
-    e->space.tempo(v);
   if (k == -2)
     e->mod[0] = v;
   if (k == -3)

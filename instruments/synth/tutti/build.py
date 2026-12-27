@@ -84,6 +84,7 @@ def main():
             ctypes.windll.kernel32.GetCurrentProcess(), 0x40
         )
     sys.path.insert(0, str(args.root.resolve() / "tools"))
+    from factory_rack import configure
     from pack import cpp_module, pack
 
     dest = args.out.resolve()
@@ -102,7 +103,7 @@ def main():
         flags,
         native=os.name == "nt" and not args.wasm_only,
     )
-    pack(manifest(), {"tutti": module}, dest / "Tutti.kotone")
+    pack(configure(manifest(), "Tutti"), {"tutti": module}, dest / "Tutti.kotone")
     print(dest / "Tutti.kotone", len(module[0]), list(module[1]))
 
 

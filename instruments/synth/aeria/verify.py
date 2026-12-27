@@ -84,7 +84,8 @@ def tests(args, tmp):
     )
     assert not load()([], duration=0.4, sample_rate=48000).any()
     assert not load(level=0)(performance()[0], duration=3.3, sample_rate=48000).any()
-    mono = note(width=0)
+    # Width controls the source. The rack return has independent stereo width.
+    mono = note(width=0, space=0)
     assert np.array_equal(*mono)
     assert np.array_equal(note(1, hold=0.06), note(1, hold=2.76))
     assert level(note(hold=0.06, space=0)[:, 48000:]) < -100

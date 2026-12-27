@@ -106,7 +106,7 @@ class Panel:
         cdp.detach()
 
 
-def run(panel, work, shots):
+def run(panel, work, shots, scatter):
     def shot(panel, name):
         if shots:
             shots.mkdir(parents=True, exist_ok=True)
@@ -158,8 +158,27 @@ def run(panel, work, shots):
     grip = page.locator("[data-fx=drive] .kr-grip")
     grip.drag_to(page.locator("[data-fx=chorus]"))
     expect(page.locator("[data-fx]").first).to_have_attribute("data-fx", "chorus")
+    clip = page.locator(".kr-protect")
+    clip.click()
+    expect(clip).to_have_attribute("aria-pressed", "true")
+    clip.click()
     shot(panel, "distortion")
     page.locator("[data-fx=eq] button").first.click()
+    for i, shape, hz, direction in [(1, "3", 20, 1), (6, "4", 20000, -1)]:
+        node = page.locator(f"[data-node='{i}']")
+        bounds = node.bounding_box()
+        x, y = bounds["x"] + bounds["width"]/2, bounds["y"] + bounds["height"]/2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        expect(param(f"eq{i}Type").locator("select")).to_have_value(shape)
+        expect(param(f"eq{i}Gain")).to_have_count(0)
+        freq = param(f"eq{i}Freq").locator("input")
+        assert float(freq.input_value()) == hz
+        page.mouse.move(x + direction * 55, y - 25, steps=5)
+        assert direction * (float(freq.input_value()) - hz) > 0
+        page.mouse.move(x - direction * 15, y, steps=5)
+        page.mouse.up()
+        assert float(freq.input_value()) == hz
     node = page.locator("[data-node='3']")
     bounds = node.bounding_box()
     x, y = bounds["x"] + bounds["width"]/2, bounds["y"] + bounds["height"]/2
@@ -291,13 +310,27 @@ def run(panel, work, shots):
     expect(value).to_have_text("1/32")
     slider.dblclick()
     expect(value).to_have_text("1/16")
-    scatter = ROOT / "build/scatter/Scatter.kotone"
+    migrated = False
     if shots and scatter.exists():
         panel.drag(scatter)
         expect(source).to_contain_text("Scatter")
         shot(panel, "Scatter")
+        migrated = bool(read_bank(scatter)["dsp"].get("factoryRack"))
+        if migrated:
+            expect(page.locator("[data-control]")).to_have_count(5)
+            tab("Sequencer")
+            expect(param("mode").locator("select")).to_have_value("1")
+            tab("Effects")
+            expect(page.locator("[data-fx]").first).to_have_attribute("data-fx", "chorus")
+            for fx in ["drive", "eq", "chorus"]:
+                expect(page.locator(f"[data-fx={fx}] .kr-power")).to_have_attribute("aria-pressed", "true")
     panel.drag(work / "Glass.kotone")
     expect(source).to_contain_text("Glass.kotone")
+
+    if migrated:
+        tab("Sequencer")
+        expect(param("mode").locator("select")).to_have_value("0")
+        tab("Instrument")
 
     # Move the control to an occupied slot. Both controls swap.
     names = page.locator("[data-control]").filter(has=page.get_by_role("button"))
@@ -361,6 +394,7 @@ def run(panel, work, shots):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--shots", type=Path)
+    cli.add_argument("--scatter", type=Path, default=ROOT / "build/scatter/Scatter.kotone")
     args = cli.parse_args()
     theme = saved_theme()
     try:
@@ -369,7 +403,7 @@ if __name__ == "__main__":
             for name in ("Glass", "Wire"):
                 shutil.copy(ROOT / f"build/dist/{name}.kotone", folder)
             with Panel(p, folder) as panel:
-                run(panel, folder, args.shots)
+                run(panel, folder, args.shots, args.scatter.resolve())
     finally:
         restore_theme(theme)
     print("Panel drop, presets, values, slots, reload, theme and layout passed")

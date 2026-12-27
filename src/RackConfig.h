@@ -158,18 +158,21 @@ inline const auto defs = [] {
       {"trim", -36, 6, -6},
       {"dirtMix", 0, 100, 70}};
   int band = 0;
-  for (float f : {60, 180, 560, 1800, 5400, 12000}) {
+  for (float f : {20, 180, 560, 1800, 5400, 20000}) {
     auto id = "eq" + std::to_string(++band);
     d.push_back(
         {id + "Type",
          0,
          5,
-         0,
+         band == 1   ? 3.f
+         : band == 6 ? 4.f
+                     : 0.f,
          false,
          {"Bell", "Low shelf", "High shelf", "Low cut", "High cut", "Off"}});
     d.push_back({id + "Freq", 20, 20000, f, true});
     d.push_back({id + "Gain", -24, 24, 0});
-    d.push_back({id + "Q", .15f, 18, .8f, true});
+    d.push_back(
+        {id + "Q", .15f, 18, band == 1 || band == 6 ? .707107f : .8f, true});
   }
   require(d.size() == Count);
   return d;
@@ -204,7 +207,7 @@ struct Config {
   Values base{};
   std::array<Step, 64> steps{};
   std::array<int, Effects> order{Dirt, Chorus, EQ, Delay, Reverb};
-  bool enabled[Effects]{};
+  bool enabled[Effects]{}, protect = false;
   std::vector<Route> routes;
 
   template <class Controls>
@@ -250,6 +253,7 @@ struct Config {
         order[i++] = fx;
       }
     }
+    protect = j.value("protect", false);
     auto active = j.value("enabled", Json::object());
     for (int i = 0; i < Effects; ++i)
       enabled[i] = active.value(names[i], false);

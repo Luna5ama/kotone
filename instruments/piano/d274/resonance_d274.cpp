@@ -75,10 +75,6 @@ struct Voice {
   int first, second;
   bool played, seated, engaged, transferred;
 };
-struct Body {
-  float line[8][16384], lp[8], reflection[8], target[8], damping, memory, lastT;
-  int pos[8], len[8];
-};
 using UInt4 = unsigned __attribute__((ext_vector_type(4)));
 using Int4 = int __attribute__((ext_vector_type(4)));
 struct Section {
@@ -288,7 +284,6 @@ struct Piano {
   Bridge bridge;
   Action action;
   Voice voices[Voices];
-  Body board;
   int presses[88];
   float pedal, soft, fadeL, fadeR, fadeFall;
   Vec mix;
@@ -1410,44 +1405,6 @@ static void couple(Piano &p, float *l, float *r, int frames, float sr,
     r[i] += p.resonance * sum(right[i] + upper.mix * (mid[i] + sideward[i]));
   }
 }
-// Eight-line Householder network. Set each line's loss from its actual
-// flight time and the low-frequency RT60; damp the top on each traversal.
-static void roomTime(Body &b, float sr, float seconds) {
-  if (seconds == b.lastT)
-    return;
-  bool cold = b.lastT == 0;
-  b.lastT = seconds;
-  b.damping = 1 - expf(-Tau * 6300.f / sr);
-  b.memory = 1 - expf(-36.f / sr);
-  constexpr float path[] = {.01371f, .01739f, .02317f, .02993f,
-                            .03727f, .04313f, .05389f, .06739f};
-  for (int i = 0; i < 8; ++i) {
-    b.len[i] = int(fminf(path[i] * sr, 16382.f)) | 1;
-    b.target[i] = expf(-6.907755f * b.len[i] / (seconds * sr));
-    if (cold)
-      b.reflection[i] = b.target[i];
-  }
-}
-static void soundboard(Body &b, float &l, float &r, float wet) {
-  float total = 0;
-  for (int j = 0; j < 8; ++j) {
-    b.reflection[j] += b.memory * (b.target[j] - b.reflection[j]);
-    b.lp[j] += b.damping * (b.line[j][b.pos[j]] - b.lp[j]);
-    if (fabsf(b.lp[j]) < 1.e-22f)
-      b.lp[j] = 0;
-    total += b.lp[j];
-  }
-  for (int j = 0; j < 8; ++j) {
-    float drive = (j & 1) ? l : r;
-    float next = drive * .19f + b.reflection[j] * (b.lp[j] - total * .25f);
-    b.line[j][b.pos[j]] = fabsf(next) > 1.e-20f ? next : 0;
-    if (++b.pos[j] == b.len[j])
-      b.pos[j] = 0;
-  }
-  l += wet * (b.lp[0] - b.lp[2] + b.lp[4] - b.lp[6]);
-  r += wet * (b.lp[1] - b.lp[3] + b.lp[5] - b.lp[7]);
-}
-
 static void render(Voice &v, StringGroup *strings, Bridge &bridge,
                    Action &action, CaseMotion &caseMotion, float *left,
                    float *right, int frames, float sr, float pedal,
@@ -1819,8 +1776,7 @@ extern "C" void kotone_v1(Piano *s, float *l, float *r, unsigned frames,
     return;
   s->clock += frames;
   float pedal = lift(s->pedal, p);
-  roomTime(s->board, sr, p[19]);
-  Vec target = {expf(.115129255f * p[9]), p[6] / .9f, p[4], p[10]};
+  Vec target = {expf(.115129255f * p[9]), p[6] / .9f, 0, p[10]};
   if (!s->smoothing) {
     s->smoothing = 1 - expf(-210 / sr);
     s->fadeFall = expf(-1200 / sr);
@@ -1872,7 +1828,6 @@ extern "C" void kotone_v1(Piano *s, float *l, float *r, unsigned frames,
       s->returnMix += s->smoothing * (p[20] - s->returnMix);
       returnSound(s->returns, sr, a, b, s->returnMix);
       reflect(s->projection, sr, a, b, p[25]);
-      soundboard(s->board, a, b, mix[2]);
       float mid = .5f * (a + b), side = .5f * (a - b) * mix[1];
       a = mix[0] * (mid + side);
       b = mix[0] * (mid - side);

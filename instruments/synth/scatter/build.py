@@ -9,6 +9,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "tools"))
 import arp
+from factory_rack import configure
 from pack import cpp_module, pack
 
 # id, name, description, unit, min, max, curve
@@ -181,7 +182,7 @@ def main():
         ["-Wall", "-Wextra", "-Werror", "-fno-math-errno", "-fdebug-compilation-dir=."],
         native=os.name == "nt" and not args.wasm_only,
     )
-    pack(manifest(), {"scatter": module}, dest / "Scatter.kotone")
+    pack(configure(manifest(), "Scatter"), {"scatter": module}, dest / "Scatter.kotone")
     print(dest / "Scatter.kotone", len(module[0]), list(module[1]))
 
 

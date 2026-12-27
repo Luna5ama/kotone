@@ -141,7 +141,7 @@ struct Control {
   bool log;
   // Names of the positions of a stepped control, one per whole number.
   std::vector<std::string> steps{};
-  int slot = -1;
+  int slot = -1, dspIndex = -1;
   double normalize(double v) const {
     return log ? std::log(v / low) / std::log(high / low)
                : (v - low) / (high - low);
@@ -251,7 +251,12 @@ struct Runtime {
     moduleKey = selected.at("structure").get<std::string>();
     auto &defs = pack.at("controls");
     require(defs.is_array() && defs.size() <= Num);
+    int dspIndex = 0;
     for (auto &item : defs) {
+      // Retired factory controls keep their original ABI positions.
+      int position = dspIndex++;
+      if (item.value("retired", false))
+        continue;
       Control c{item.at("id"),
                 item.at("name"),
                 item.at("description"),
@@ -260,6 +265,7 @@ struct Runtime {
                 item.at("min"),
                 item.at("max"),
                 item.at("curve") == "log"};
+      c.dspIndex = position;
       require(c.high > c.low && (!c.log || c.low > 0));
       if (item.contains("steps")) {
         c.steps = item.at("steps").get<std::vector<std::string>>();
@@ -287,7 +293,7 @@ struct Runtime {
               ? prev->values[c.slot].load()
               : c.normalize(x);
       if (item.value("semantic", "") == "common.arp.mode.v1")
-        rack.play.embedded = int(controls.size());
+        rack.play.embedded = position;
       controls.push_back(std::move(c));
     }
     auto &payload = pack.at("modules").at(moduleKey);
@@ -320,19 +326,25 @@ struct Runtime {
     rack.prepare(prev ? prev->rack.sampleRate : 48000);
     rack.settings.publish(
         selected.contains("rack") && !follow ? selected.at("rack")
-        : prev ? prev->rack.settings.save() : Json::object(), controls);
+        : prev && (follow ||
+                   !prev->pack.at("presets").at(prev->preset).contains("rack"))
+            ? prev->rack.settings.save()
+            : Json::object(),
+        controls);
   }
   void play(float *l, float *r, unsigned frames, float rate, int key = -1,
             float vel = 0) {
-    rack.run(l, r, frames, rate, key, vel, controls, values,
-             [&](float *left, float *right, unsigned n, int event, float amount) {
-               float hz = event < 0 ? 0 : 440 * std::exp2((event - 69) / 12.f);
-               auto knobs = rack.play.knobs;
-               if (wasm)
-                 wasm->play(left, right, n, rate, knobs, event, hz, amount);
-               else
-                 code->render(state->bytes, left, right, n, rate, knobs, event, hz, amount);
-             });
+    rack.run(
+        l, r, frames, rate, key, vel, controls, values,
+        [&](float *left, float *right, unsigned n, int event, float amount) {
+          float hz = event < 0 ? 0 : 440 * std::exp2((event - 69) / 12.f);
+          auto knobs = rack.play.knobs;
+          if (wasm)
+            wasm->play(left, right, n, rate, knobs, event, hz, amount);
+          else
+            code->render(state->bytes, left, right, n, rate, knobs, event, hz,
+                         amount);
+        });
   }
   std::string snapshot() {
     Json v = Json::array();

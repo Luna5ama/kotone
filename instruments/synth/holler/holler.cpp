@@ -185,7 +185,7 @@ struct Singer {
 struct Voice {
   Singer layer[singers];
   Mode throat, mouth, exhale;
-  unsigned seed, echoFrames;
+  unsigned seed;
   int key, age;
   bool active, held, choke;
   float hz, speed, velo, gate, gateRate, hiss, hissStep, lastM, lastS, rank;
@@ -268,140 +268,15 @@ struct Voice {
   }
 };
 
-// Start the room with a dense scatter of short paths. Fixed read heads
-// keep the background stationary even on a sustained pitched vowel.
-void scatter(float *x) {
-  for (int stride = 1; stride < 8; stride *= 2)
-    for (int j = 0; j < 8; j += 2 * stride)
-      for (int i = j; i < j + stride; ++i) {
-        const float a = x[i], b = x[i + stride];
-        x[i] = a + b;
-        x[i + stride] = a - b;
-      }
-  for (int j = 0; j < 8; ++j)
-    x[j] *= .35355339f;
-}
-
-struct Diffuser {
-  float line[8][4096];
-  unsigned at[8], len[8];
-  void init(float sr, const float *ms) {
-    for (int i = 0; i < 8; ++i)
-      len[i] = unsigned(fminf(4095.f, .001f * sr * ms[i])) | 1;
-  }
-  void process(float *x) {
-    for (int i = 0; i < 8; ++i) {
-      const float v = line[i][at[i]];
-      line[i][at[i]] = x[i];
-      x[i] = v;
-      if (++at[i] >= len[i])
-        at[i] = 0;
-    }
-    scatter(x);
-  }
-};
-
-struct Room {
-  Diffuser early[4];
-  float delay[8][16384], low[8], loss[8], feedback[8];
-  float tone, highcut, body, input;
-  unsigned at[8], len[8];
-  void init(float sr) {
-    constexpr float ms[4][8] = {
-        {1.11f, 3.02f, 4.33f, 5.89f, 7.27f, 8.13f, 10.59f, 11.96f},
-        {8.83f, 2.62f, 12.41f, 6.47f, 1.62f, 14.27f, 4.98f, 10.24f},
-        {4.06f, 12.86f, 6.61f, 18.62f, 15.17f, 9.21f, 2.34f, 11.19f},
-        {13.74f, 18.08f, 2.38f, 8.06f, 5.84f, 16.23f, 20.35f, 10.53f}};
-    for (int j = 0; j < 4; ++j)
-      early[j].init(sr, ms[j]);
-    constexpr float sec[8] = {.03023f, .03551f, .04318f, .04891f,
-                              .05329f, .06137f, .07123f, .08083f};
-    for (int j = 0; j < 8; ++j) {
-      len[j] = unsigned(fminf(16383.f, sec[j] * sr)) | 1;
-      loss[j] = -6.907755f * len[j] / sr;
-    }
-    tone = 1 - expf(-tau * 2220.f / sr);
-    highcut = 1 - expf(-tau * 1630.f / sr);
-    body = 1 - expf(-tau * 165.f / sr);
-  }
-  void tune(float tail) {
-    const float time = .52f + 4.01f * tail;
-    for (int i = 0; i < 8; ++i)
-      feedback[i] = expf(loss[i] / time);
-  }
-  float bass;
-  void tick(float mid, float side, float &m, float &s) {
-    input = clean(input + highcut * (mid - input));
-    bass = clean(bass + body * (input - bass));
-    const float v = input - bass;
-    float x[8] = {v, -v, v, v, -v, -v, v, -v};
-    for (int i = 0; i < 8; ++i)
-      x[i] += (i & 1 ? .24f : -.24f) * side;
-    for (auto &stage : early)
-      stage.process(x);
-    float a[8];
-    for (int i = 0; i < 8; ++i) {
-      low[i] = clean(low[i] + tone * (delay[i][at[i]] - low[i]));
-      a[i] = low[i];
-    }
-    m = .154f * (x[0] - x[1] + x[3] + x[6]) +
-        .263f * (a[0] - a[1] + a[2] + a[3] - a[4] - a[5] + a[6] - a[7]);
-    s = .116f * (x[2] + x[4] - x[5] + x[7]) +
-        .162f * (a[0] + a[1] - a[2] + a[3] + a[4] - a[5] - a[6] - a[7]);
-    scatter(a);
-    for (int i = 0; i < 8; ++i) {
-      delay[i][at[i]] = clean(x[i] + feedback[i] * a[(i + 3) & 7]);
-      if (++at[i] >= len[i])
-        at[i] = 0;
-    }
-  }
-};
-
-// One centered, band-limited repeat. Schedule the dry voice into a future
-// slot so that a later tempo change cannot pitch-bend a call in flight.
-// The return goes into the same room, never back into the delay.
-struct Reply {
-  static constexpr unsigned mask = (1u << 19) - 1;
-  float line[mask + 1];
-  unsigned at, frames;
-  float bass, top, soft, bassStep, topStep, sampleRate;
-
-  void tempo(float bpm) {
-    if (bpm >= 10.f && bpm <= 999.f)
-      frames = unsigned(fminf(float(mask), 45.f * sampleRate / bpm + .5f));
-  }
-  void init(float sr) {
-    sampleRate = sr;
-    tempo(128.f);
-    bassStep = 1 - expf(-tau * 210.f / sr);
-    topStep = 1 - expf(-tau * 1880.f / sr);
-  }
-  void send(const Voice &v) { line[(at + v.echoFrames) & mask] += v.lastM; }
-  float read() {
-    const float x = line[at];
-    line[at] = 0;
-    at = (at + 1) & mask;
-    bass = clean(bass + bassStep * (x - bass));
-    top = clean(top + topStep * (x - bass - top));
-    soft = clean(soft + topStep * (top - soft));
-    return soft;
-  }
-};
-
 struct State {
   Voice voices[poly];
-  Room room;
-  Reply reply;
 
   bool ready, pedal;
   float bend, wheel, bendNow, wheelNow, p[Count], slew, fade, stealM, stealS;
-  unsigned serial, tick;
+  unsigned serial;
   void init(float sr, const float *controls) {
     for (int j = 0; j < Count; ++j)
       p[j] = sat(controls[j] * .01f);
-    room.init(sr);
-    reply.init(sr);
-    room.tune(p[Tail]);
     slew = 1 - expf(-102.f / sr);
     fade = expf(-650.f / sr);
     ready = true;
@@ -411,8 +286,6 @@ struct State {
       wheel = sat(value);
     if (key == -3)
       bend = fmaxf(-1.f, fminf(1.f, value));
-    if (key == -4)
-      reply.tempo(value);
     if (key == -5)
       pedal = value >= .5f;
     if (key < 0 || key > 127)
@@ -435,7 +308,6 @@ struct State {
       stealS += pick->lastS;
     }
     pick->start(key, hz, sat(value), p[Length], ++serial);
-    pick->echoFrames = reply.frames;
   }
 };
 static_assert(sizeof(State) <= 4 * 1024 * 1024);
@@ -463,19 +335,10 @@ extern "C" void kotone_v1(void *memory, float *left, float *right,
       if (v.active) {
         if (v.age % grain == 0)
           v.update(sr, s.p, s.bendNow, s.wheelNow, s.pedal);
-        if (v.active) {
+        if (v.active)
           v.mix(mid, side);
-          s.reply.send(v);
-        }
       }
-    mid += .82f * s.p[Echo] * s.reply.read();
-    if ((s.tick++ & 127u) == 0)
-      s.room.tune(s.p[Tail]);
-    float wet, wide;
-    s.room.tick(mid, side, wet, wide);
-    const float space = s.p[Space], dry = 1.f - .36f * space;
-    mid = dry * mid + space * 1.10f * wet;
-    side = s.p[Width] * (dry * side + space * 1.11f * wide);
+    side *= s.p[Width];
     const float gain = .050f * square(s.p[Level] * 2);
     left[i] = limit(gain * (mid + side));
     right[i] = limit(gain * (mid - side));

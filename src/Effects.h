@@ -218,7 +218,12 @@ struct BandFilter {
   float s1[2]{}, s2[2]{};
   void run(float *out[], int n, float sr, const float *v) {
     int type = int(v[0]);
-    if (type == 5) {
+    // Blend out over the last fraction of an octave, including at low sample
+    // rates.
+    float mix = type == 3   ? (v[1] - 20) / 5
+                : type == 4 ? (20000 - v[1]) / 4000
+                            : 1;
+    if (type == 5 || mix <= 0) {
       *this = {};
       return;
     }
@@ -242,12 +247,12 @@ struct BandFilter {
       m2 = 1 - A * A;
       break;
     case 3:
-      m1 = -k;
-      m2 = -1;
+      m2 = -std::min(mix, 1.f);
+      m1 = k * m2;
       break;
     case 4:
-      m0 = 0;
-      m2 = 1;
+      m2 = std::min(mix, 1.f);
+      m0 = 1 - m2;
       break;
     }
     float a = 1 / (1 + g * (g + k)), b = g * a, d = g * b;
@@ -329,6 +334,15 @@ struct EffectsRack {
         break;
       }
     }
+    // The factory safety curve must also catch peaks from the stereo returns.
+    if (cfg.protect)
+      for (auto *channel : out)
+        for (int i = 0; i < n; i++) {
+          float &x = channel[i];
+          float over = std::abs(x) - .72f;
+          if (over > 0)
+            x = std::copysign(.72f + over / (1 + 4.5f * over), x);
+        }
   }
 };
 } // namespace rack

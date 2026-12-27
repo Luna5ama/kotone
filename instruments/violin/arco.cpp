@@ -1,10 +1,9 @@
-// Arco Violin for Kotone. All state, including the room, lives in the host
+// Arco Violin for Kotone. All state lives in the host
 // arena. Reduced bowed string: average the locked Helmholtz cycle in the
 // rotating frame of each mode. This avoids waiting a whole period for a corner
 // to return on the long bass strings. The drive never needs a recording or a
 // delay lookahead.
 #include <cmath>
-#include "../ensemble.h"
 
 namespace {
 constexpr float Tau = 6.28318530718f;
@@ -54,14 +53,6 @@ struct Plate {
 struct Ring {
   V a, b, k, x, y;
 };
-struct Room {
-  float diffuser[6][3072];
-  int at[6], length[6];
-  float line[8][16384], lp[8], loss[8];
-  int p[8], len[8];
-  float early[4096], wall;
-  int pos, tap[6];
-};
 enum {
   Pressure,
   Point,
@@ -80,8 +71,6 @@ struct Violin {
   String strings[N];
   Plate body[Plates];
   Ring open[4], after;
-  Room room;
-  Ensemble ensemble;
   float knob[Controls], pedal, wheel, bend, rate, dl, dr, lastL, lastR, hpL,
       hpR;
   float fade, smoothing, noiseLP, noiseHP, noise2;
@@ -122,7 +111,6 @@ float bridge(float f) {
 }
 void init(Violin &v, float sr, const float *p) {
   v.rate = sr;
-  v.ensemble.init(sr, 325.f, .38f);
   v.fade = expf(-1.f / (.0018f * sr));
   v.smoothing = 1 - expf(-1.f / (.012f * sr));
   for (int i = 0; i < Controls; i++)
@@ -163,20 +151,6 @@ void init(Violin &v, float sr, const float *p) {
     v.after.a[i] = 2 * r * cosf(Tau * f / sr);
     v.after.b[i] = -r * r;
     v.after.k[i] = (.107f - .013f * i) * (1 - r);
-  }
-  constexpr float times[] = {.00419f, .00691f, .00917f,
-                             .00547f, .00793f, .01139f};
-  for (int i = 0; i < 6; i++)
-    v.room.length[i] = int(times[i] * sr) | 1;
-  constexpr float path[] = {.00387f, .00533f, .00809f,
-                            .01051f, .01473f, .01769f};
-  for (int i = 0; i < 6; i++)
-    v.room.tap[i] = int(sr * path[i] + .5f);
-  constexpr float len[] = {.02113f, .02539f, .03031f, .03479f,
-                           .03883f, .04451f, .05243f, .05957f};
-  for (int i = 0; i < 8; i++) {
-    v.room.len[i] = int(len[i] * sr) | 1;
-    v.room.loss[i] = expf(-6.90776f * len[i] / 1.23f);
   }
 }
 void strike(Violin &v, int key, float hz, float vel) {
@@ -773,49 +747,6 @@ void radiate(Violin &v, float &l, float &r, float scratch) {
   l += (mid + side) * wood + v.noise2 * .38f;
   r += (mid - side) * wood + v.noise2 * .38f;
 }
-inline float diffuse(Room &b, int i, float x) {
-  float &old = b.diffuser[i][b.at[i]];
-  float y = old - .57f * x;
-  old = flush(x + .57f * y);
-  if (++b.at[i] >= b.length[i])
-    b.at[i] = 0;
-  return y;
-}
-void space(Violin &v, float &l, float &r) {
-  Room &b = v.room;
-  float y[8], total = 0;
-  for (int i = 0; i < 8; i++) {
-    float x = b.line[i][b.p[i]];
-    b.lp[i] = flush(b.lp[i] + limit(23500.f / v.rate) * (x - b.lp[i]));
-    y[i] = b.lp[i];
-    total += y[i];
-  }
-  for (int i = 0; i < 8; i++) {
-    float x = (i % 2 ? l : r) * (i & 2 ? .30f : -.30f);
-    b.line[i][b.p[i]] = x + (total * .25f - y[i]) * b.loss[i];
-    if (++b.p[i] >= b.len[i])
-      b.p[i] = 0;
-  }
-  // Low-passed, asymmetric first reflections arrive before the diffuse field.
-  b.wall = flush(b.wall + limit(19200.f / v.rate) * ((l + r) * .5f - b.wall));
-  b.early[b.pos] = b.wall;
-  float e[6];
-  for (int j = 0; j < 6; j++)
-    e[j] = b.early[(b.pos - b.tap[j]) & 4095];
-  b.pos = (b.pos + 1) & 4095;
-  float a = v.knob[Space] * .44f;
-  float wl = y[0] + y[1] - y[3] + y[5] - y[6] + y[7];
-  float wr = y[2] - y[4] + y[3] + y[6] - y[0] - y[7];
-  for (int i = 0; i < 3; i++) {
-    wl = diffuse(b, i, wl);
-    wr = diffuse(b, i + 3, wr);
-  }
-  float center = .215f * (wl + wr);
-  l +=
-      a * (wl - center + .61f * e[0] - .37f * e[2] + .23f * e[3] + .32f * e[5]);
-  r +=
-      a * (wr - center + .56f * e[1] + .24f * e[2] - .41f * e[3] + .34f * e[4]);
-}
 float protect(float x) {
   float a = fabsf(x);
   if (a <= .64f)
@@ -857,8 +788,6 @@ extern "C" void kotone_v1(void *arena, float *left, float *right,
     while (v.end > 0 && !v.strings[v.end - 1].groups)
       --v.end;
     radiate(v, l, r, scratch);
-    v.ensemble.add(l, r, v.knob[Chorus]);
-    space(v, l, r);
     float a = 1 - 67.f / sr;
     v.hpL = flush(l - v.lastL + a * v.hpL);
     v.hpR = flush(r - v.lastR + a * v.hpR);

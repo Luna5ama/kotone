@@ -14,6 +14,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from bank import read_bank, write_bank
 from factory import LEVELS, calibrate
+from factory_rack import configure
 from pack import WINDOWS, builtin, cpp_module, encode_module, pack, root
 
 BUILD = root / "build"
@@ -47,7 +48,7 @@ def compile_manifest(entry, out):
     if version not in (1, 2):
         raise ValueError(f"Unknown manifest version in {entry}")
     if data["instrumentId"] in LEVELS:
-        calibrate(data)
+        configure(data, calibrate(data))
     modules = {}
     for struct in data["structures"]:
         key = struct["id"]

@@ -1,6 +1,5 @@
 // 绒林 / Lume Grove. A brushed string caught by a slowly opening choir.
 #include <math.h>
-#include "../../ensemble.h"
 
 namespace {
 #include "grove_tables.h"
@@ -262,51 +261,6 @@ struct Voice {
            (retired ? .05f : (held ? 2.7f : 1));
   }
 };
-struct Line {
-  float buf[12289], lp, fb;
-  int head, len;
-};
-
-// Scattering junction with unequal delay paths and frequency dependent losses.
-struct Space {
-  Line d[8];
-  float lp, pre;
-  void init(float sr) {
-    const float lengths[] = {.01813f, .02257f, .02771f, .03203f,
-                             .03691f, .04187f, .04859f, .05683f};
-    for (int j = 0; j < 8; j++) {
-      d[j].len = int(limit(sr * lengths[j], 5, 12286)) | 1;
-      d[j].fb = expf(-6.907755f * lengths[j] / 2.85f);
-    }
-    lp = 1 - expf(-tau * 5020 / sr);
-    pre = 1 - expf(-tau * 202 / sr);
-  }
-  float bass;
-  void add(float &l, float &r, float mix) {
-    float in = (l + r) * .5f;
-    bass = clean(bass + pre * (in - bass));
-    float x[8], avg = 0;
-    for (int j = 0; j < 8; j++) {
-      Line &q = d[j];
-      q.lp = clean(q.lp + lp * (q.buf[q.head] - q.lp));
-      x[j] = q.lp;
-      avg += q.lp;
-    }
-    avg *= .25f;
-    float hi = (in - .77f * bass) * .29f;
-    float side = (l - r) * .1f;
-    for (int j = 0; j < 8; j++) {
-      Line &q = d[j];
-      q.buf[q.head] = clean((avg - x[j]) * q.fb + ((j & 1) ? hi : -hi) +
-                            ((j & 2) ? side : -side));
-      if (++q.head == q.len)
-        q.head = 0;
-    }
-    l += mix * .62f * (x[0] + x[2] - x[4] - x[5] + x[7]);
-    r += mix * .62f * (x[1] - x[3] + x[4] - x[6] + x[7]);
-  }
-};
-
 struct Engine {
   Voice voices[poly];
   float paths[poly][BackString::size];
@@ -319,11 +273,8 @@ struct Engine {
   Mode vowel[2][4];
   float pitchSmooth, breath, ringNoise, swirl;
   float prev[2];
-  Space space;
-  Ensemble ensemble;
   void init(float sampleRate, const float *knobs) {
     sr = sampleRate;
-    ensemble.init(sr, 295.f, .29f);
     for (int i = 0; i < poly; i++)
       voices[i].slot = i;
     bend = bendGoal = 1;
@@ -353,7 +304,6 @@ struct Engine {
     board[2].set(419.6f, sr, 59, .069f);
     board[3].set(732.7f, sr, 73, .056f);
     board[4].set(1253.f, sr, 113, .046f);
-    space.init(sr);
   }
   void event(int k, float hz, float v, const float *knobs) {
     if (k == -2)
@@ -612,8 +562,6 @@ void render(Engine &e, float *left, float *right, unsigned frames,
     e.dp[1] = clean(e.dp[1] + e.highpass * (r - e.dp[1]));
     l = mellow(l - e.dp[0]);
     r = mellow(r - e.dp[1]);
-    e.ensemble.add(l, r, e.p[Chorus]);
-    e.space.add(l, r, e.p[Room]);
     // Suppress offset produced by the asymmetric crest of layered strings.
     e.prev[0] = clean(e.prev[0] + .37f * e.highpass * (l - e.prev[0]));
     e.prev[1] = clean(e.prev[1] + .37f * e.highpass * (r - e.prev[1]));

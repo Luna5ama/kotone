@@ -66,8 +66,8 @@ struct Voice {
 };
 struct Synth {
   Voice voices[12];
-  unsigned next, write;
-  float echo[96000][2], damp[2], bend, tempo;
+  unsigned next;
+  float bend;
 };
 static_assert(sizeof(Synth) < 4 * 1024 * 1024);
 } // namespace
@@ -83,12 +83,8 @@ extern "C" void kotone_v1(Synth *s, float *left, float *right, unsigned frames,
           a.up = true;
   } else if (key == -3)
     s->bend = v * 2;
-  else if (key == -4 && v >= 30 && v <= 360)
-    s->tempo = v;
   if (!frames)
     return;
-  const unsigned lag =
-      unsigned(fminf(95999, sr * 45 / (s->tempo > 0 ? s->tempo : 128)));
   const float rel = expf(-1000 / (p[1] * sr)), inv = 1 / sr;
   for (unsigned i = 0; i < frames; i++) {
     float mid = 0, side = 0;
@@ -140,14 +136,7 @@ extern "C" void kotone_v1(Synth *s, float *left, float *right, unsigned frames,
       a.bend *= a.bendDecay;
       a.age += inv;
     }
-    auto tap = s->echo[(s->write + 96000 - lag) % 96000];
-    for (int c = 0; c < 2; c++) {
-      float dry = mid + (c ? 1 : -1) * side * p[2];
-      s->damp[c] += .52f * (tap[1 - c] - s->damp[c]);
-      s->echo[s->write][c] = dry + .27f * s->damp[c];
-      (c ? right : left)[i] = (dry + p[3] * s->damp[c]) * p[9];
-    }
-    if (++s->write == 96000)
-      s->write = 0;
+    left[i] = (mid - side * p[2]) * p[9];
+    right[i] = (mid + side * p[2]) * p[9];
   }
 }

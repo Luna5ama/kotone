@@ -17,6 +17,7 @@ args.root = args.root.resolve()
 args.out = args.out.resolve()
 sys.path.insert(0, str(args.root / "tools"))
 from factory import add_ensemble, calibrate
+from factory_rack import configure
 from pack import cpp_module, pack
 
 knobs = [
@@ -79,5 +80,5 @@ with chdir(HERE):
 dest = args.out / "Luce-Violin.kotone"
 add_ensemble(manifest)
 calibrate(manifest)
-pack(manifest, {key: module}, dest)
+pack(configure(manifest, "Luce-Violin"), {key: module}, dest)
 print(dest, dest.stat().st_size)

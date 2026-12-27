@@ -47,21 +47,24 @@ def check_space(plugin, limits):
 
 
 def check_echo(args, tmp, make):
-    """The native test host supplies no transport. Check the 128 BPM fallback."""
+    """The native test host supplies no transport. Check the 120 BPM rack fallback."""
     rate = 48000
     note = phrase([(0, 76, 100, 0.10)], 1.5)
     state = tmp / "mono.state"
 
     def render(echo):
-        bench.prepare(state, make(space=0, echo=echo, release=0))
+        bench.prepare(state, make(space=0, echo=echo, release=0, width=0))
         return bench.run(
             args.host, args.vst, state, tmp / "mono.f32", note, rate, 128, 1
         )[1]
 
     voice = render(0)
-    repeat = render(100) - voice
-    delay = round(rate * 45 / 128)
-    assert not repeat[:, :delay].any()
+    # Subtract the dry path, allowing for rounded dB trim.
+    wet = render(100)
+    scale = np.sum(wet[:, :4096] * voice[:, :4096]) / np.sum(voice[:, :4096] ** 2)
+    repeat = wet - scale * voice
+    delay = round(rate * 45 / 120)
+    assert np.max(abs(repeat[:, :delay])) < 1e-6
     assert np.max(abs(repeat[:, delay : delay + 480])) > 1e-5
     assert np.max(abs(repeat[0] - repeat[1])) < 1e-6
     assert np.max(abs(repeat[:, 2 * delay :])) < 1e-6
@@ -123,7 +126,8 @@ def check(args, tmp):
     assert not make()([], duration=0.32, sample_rate=48000).any()
     assert not make(level=0)(line[0], duration=2, sample_rate=48000).any()
     single = phrase([(0, 76, 101, 0.167)], 1.6)
-    mono = play(single, width=0)
+    # Width controls the source. The rack return has independent stereo width.
+    mono = play(single, width=0, space=0)
     assert np.array_equal(mono[0], mono[1])
     dry = play(single, 1)
     assert np.max(abs(dry[:, -4800:])) < 1e-6

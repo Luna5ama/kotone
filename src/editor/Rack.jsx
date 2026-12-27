@@ -229,11 +229,15 @@ function Param({ id }) {
   );
 }
 function Group({ id }) {
+  const { v } = useContext(ctx);
   return (
     <div className="kr-controls">
-      {groups[id].split(" ").map((k) => (
-        <Param key={k} id={k} />
-      ))}
+      {groups[id]
+        .split(" ")
+        .filter((k) => !k.endsWith("Gain") || v[k.replace("Gain", "Type")] < 3)
+        .map((k) => (
+          <Param key={k} id={k} />
+        ))}
     </div>
   );
 }
@@ -364,12 +368,12 @@ function response(v, f, sr) {
       c = 1 - A * A;
     }
     if (type === 3) {
-      b = -k;
-      c = -1;
+      c = -clamp((v[id + "Freq"] - 20) / 5);
+      b = k * c;
     }
     if (type === 4) {
-      a = 0;
-      c = 1;
+      c = clamp((20000 - v[id + "Freq"]) / 4000);
+      a = 1 - c;
     }
     const x = Math.tan(Math.PI * Math.min(0.499, f / sr)) / g,
       re = 1 - x * x;
@@ -396,7 +400,7 @@ function Equalizer() {
           const id = "eq" + drag.current;
           set({
             [id + "Freq"]: Math.round(20 * 1000 ** clamp((pt.x - 22) / 476)),
-            [id + "Gain"]: +clamp((90 - pt.y) / 3, -24, 24).toFixed(1),
+            ...(v[id + "Type"] < 3 && { [id + "Gain"]: +clamp((90 - pt.y) / 3, -24, 24).toFixed(1) }),
           });
         }}
         onLostPointerCapture={() => (drag.current = null)}
@@ -430,7 +434,11 @@ function Equalizer() {
               data-node={i + 1}
               data-active={band === i + 1}
               transform={
-                "translate(" + (22 + 476 * logX(v[id + "Freq"])) + " " + (90 - 3 * v[id + "Gain"]) + ")"
+                "translate(" +
+                (22 + 476 * logX(v[id + "Freq"])) +
+                " " +
+                (90 - 3 * (v[id + "Type"] < 3 ? v[id + "Gain"] : 0)) +
+                ")"
               }
               onPointerDown={(e) => {
                 drag.current = i + 1;
@@ -582,6 +590,14 @@ function Effects() {
           </div>
         ))}
         <small>{tr("Drag to reorder", "拖动模块调整顺序")}</small>
+        <button
+          className="kr-protect"
+          data-active={!!rack.protect}
+          aria-pressed={!!rack.protect}
+          onClick={() => edit({ protect: !rack.protect })}
+        >
+          {tr("Output soft clip", "输出软限幅")} · {rack.protect ? "ON" : "OFF"}
+        </button>
       </div>
       <div className="kr-section">
         <div className="kr-row">

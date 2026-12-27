@@ -323,7 +323,9 @@ def prepare(source, folder):
     version = 1 if key in LEGACY else 2
     if key not in LEVELS or data.get("formatVersion") != version:
         raise ValueError(f"Unknown factory instrument: {source}")
-    name = calibrate(data)
+    # These banks were voiced before the sends became preset racks. Running
+    # voice() again would replace the Dry preset with a copy of the wet rack.
+    name = LEVELS[key][0] if "factoryRack" in data["dsp"] else calibrate(data)
     dest = folder / (name + ".kotone")
     if version == 1:
         # The original native modules have no WASM representation. Keep

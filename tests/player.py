@@ -72,11 +72,12 @@ def check_factory(page):
                 && document.querySelector('#preset').value === preset""",
             arg=[title, desktop["defaultPreset"]],
         )
-        assert page.locator(".dial").count() == len(desktop["controls"])
+        active = [c for c in desktop["controls"] if not c.get("retired")]
+        assert page.locator(".dial").count() == len(active)
         preset = next(
             p for p in desktop["presets"] if p["id"] == desktop["defaultPreset"]
         )
-        for i, control in enumerate(desktop["controls"]):
+        for i, control in enumerate(active):
             if control["id"] in ("trim", "level", "gain"):
                 value = preset["values"][control["id"]]
                 assert value == control["default"]

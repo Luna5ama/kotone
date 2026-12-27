@@ -133,6 +133,7 @@ def main():
             ctypes.windll.kernel32.GetCurrentProcess(), 0x40
         )
     sys.path.insert(0, str(HERE.parents[2] / "tools"))
+    from factory_rack import configure
     from pack import cpp_module, pack
 
     out = args.out.resolve()
@@ -151,7 +152,7 @@ def main():
         flags,
         native=os.name == "nt" and not args.wasm_only,
     )
-    pack(manifest(), {"aeria": module}, out / "Aeria.kotone")
+    pack(configure(manifest(), "Aeria"), {"aeria": module}, out / "Aeria.kotone")
     print(out / "Aeria.kotone", len(module[0]), list(module[1]))
 
 

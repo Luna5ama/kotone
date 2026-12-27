@@ -172,13 +172,13 @@ extern "C" void kotone_v1(void* state, float* left, float* right,
 {"id":"rate","type":"steps","steps":["1/4","1/8","1/16"],"min":0,"max":2,"default":2}
 ```
 
-[arp.h](../instruments/arp.h) 提供爬音的节拍、走向、音长、摇摆和左右交替，[tools/arp.py](../tools/arp.py) 生成对应的七个控件。它们排在面板最前面，语义 ID 固定，在两件爬音乐器之间切换时自动化仍然对应。用法写在头文件开头，完整例子见 [Scatter](../instruments/synth/scatter/)。`python tests/arp.py` 只需 clang++，检查顺序、换挡、和弦切换、踏板和不同缓冲长度。
+[arp.h](../instruments/arp.h) 提供爬音的节拍、走向、音长、摇摆和左右交替，[tools/arp.py](../tools/arp.py) 生成七个挡位定义。新版乐器给预设写入 `rack.params`，由宿主处理琶音。见 [Scatter](../instruments/synth/scatter/) 和 [出厂转换](../tools/factory_rack.py)。仅在编译干声模块时运行该转换。旧控件保留在原 ABI 位置并标明 `retired`，不再显示或占用新工程的自动化槽。已编译的旧包仍保留原有处理，用 `--reuse-banks` 时应选择已迁移的发行包。`python tests/arp.py` 检查顺序、换挡、和弦切换、踏板和不同缓冲长度。
 
 ## 出厂响度
 
 Glass、Piano 和 木鸣 Timber 在立体声输出端使用固定增益。F308、Luce II、萤簧和绒林的构建器调用 `tools/factory.py`。F308 中间模型拟合录音时使用 `--reference-level` 保留参考电平，最终模型再应用出厂设置。D-274 和两款旧版主奏在完整包构建时从源码与本机参数重建，也能单独从已有成品导入。
 
-示例中的 `originals` 指本地原始乐器目录。可单独指定其中任一件。导入器按 ID 识别乐器，保留已有模块。新版默认预设按 `STUDIO` 设置音色和固定输出。F308 的五个预设共享近场标定，包括 Classic。其他乐器的 Classic 保存上一版校准后的默认音色。重复导入不会叠加增益。Luce II、萤簧和绒林要重新编译才能增加泛音与合唱，直接导入缺少相应 DSP 的旧包只校准电平。Insert • External FX 保留新声源并关闭内置合唱和空间。
+示例中的 `originals` 指本地原始乐器目录。可单独指定其中任一件。导入器按 ID 识别乐器，保留已有模块。新版默认预设按 `STUDIO` 设置音色和固定输出。F308 的五个预设共享近场标定，包括 Classic。其他乐器的 Classic 保存上一版校准后的默认音色。重复导入不会叠加增益。Luce II、萤簧和绒林的 Dry 保留泛音并关闭共用合唱和空间。
 
 ```powershell
 python tools/factory.py "originals/F308 Model.kotone" "originals/D274 - Resonance.kotone"

@@ -130,6 +130,7 @@ def main():
             ctypes.windll.kernel32.GetCurrentProcess(), 0x40
         )
     sys.path.insert(0, str(args.root.resolve() / "tools"))
+    from factory_rack import configure
     from pack import cpp_module, pack
 
     dest = args.out.resolve()
@@ -148,7 +149,7 @@ def main():
         flags,
         native=os.name == "nt" and not args.wasm_only,
     )
-    pack(manifest(), {"ebon": module}, dest / "Ebon.kotone")
+    pack(configure(manifest(), "Ebon"), {"ebon": module}, dest / "Ebon.kotone")
     print(dest / "Ebon.kotone", len(module[0]), list(module[1]))
 
 

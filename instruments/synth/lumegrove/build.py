@@ -75,6 +75,7 @@ def main():
         )
     sys.path.insert(0, str(args.root.resolve() / "tools"))
     from factory import add_ensemble, calibrate
+    from factory_rack import configure
     from pack import cpp_module, pack
 
     key = "lume_grove"
@@ -102,7 +103,7 @@ def main():
     data = manifest()
     add_ensemble(data)
     calibrate(data)
-    pack(data, {key: module}, dest / "LumeGrove.kotone")
+    pack(configure(data, "LumeGrove"), {key: module}, dest / "LumeGrove.kotone")
     print(
         dest / "LumeGrove.kotone",
         "Wasm bytes",

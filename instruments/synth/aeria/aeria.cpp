@@ -337,59 +337,17 @@ struct Breath {
   }
 };
 
-// Eight decorrelated paths. The feedback reflection is orthogonal before
-// air absorption, and the loop gain compensates for each path length.
-struct Hall {
-  static constexpr unsigned mask = 16383;
-  float line[8][mask + 1], lp[8], loss[8], cutoff, bass, highpass;
-  unsigned pos, tap[8];
-  void init(float sr) {
-    constexpr float ms[] = {29.3f, 35.9f, 41.8f, 46.7f,
-                            53.3f, 60.4f, 71.9f, 78.1f};
-    for (int i = 0; i < 8; i++) {
-      tap[i] = unsigned(fminf(mask, sr * .001f * ms[i])) | 1u;
-      loss[i] = expf(-6.90776f * tap[i] / (2.19f * sr));
-    }
-    cutoff = 1.f - expf(-tau * 4550 / sr);
-    highpass = 1.f - expf(-tau * 185 / sr);
-  }
-  void process(float &m, float &s, float amount) {
-    float out[8], sum = 0.f;
-    for (int i = 0; i < 8; ++i) {
-      float a = line[i][(pos - tap[i]) & mask];
-      lp[i] = clean(lp[i] + cutoff * (a - lp[i]));
-      sum += out[i] = lp[i] * loss[i];
-    }
-    bass = clean(bass + highpass * (m - bass));
-    float u = m - .78f * bass;
-    for (int i = 0; i < 8; ++i) {
-      float drive = (i & 1 ? u : -u) + (i & 2 ? s : -s);
-      line[i][pos & mask] = drive + .25f * sum - out[i];
-    }
-    ++pos;
-    float a = out[0] - out[1] + out[2] - out[3];
-    float b = out[4] - out[5] + out[6] - out[7];
-    float c = out[0] + out[1] - out[2] - out[3];
-    float d = out[4] + out[5] - out[6] - out[7];
-    m += amount * .141f * (a - b);
-    s += amount * .159f * (c - d);
-  }
-};
-
 struct State {
-  Hall hall;
   Breath center, edge;
   Voice pool[voices];
   unsigned serial;
   bool ready, sustain;
-  float tempo, bend, wheel, width, volume, space, slew, stolenM, stolenS, fade,
+  float tempo, bend, wheel, width, volume, slew, stolenM, stolenS, fade,
       choke;
   void init(float sr, const float *p) {
     center.init(sr, 0x34ad2bc1u);
     edge.init(sr, 0xa732423u);
-    hall.init(sr);
     width = p[Width] * .01f;
-    space = p[Space] * .01f;
     volume = p[Level] * .01f;
     bend = 1;
     tempo = 128;
@@ -473,13 +431,11 @@ extern "C" void kotone_v1(void *state, float *l, float *r, unsigned frames,
     for (int i = 0; i < n; ++i) {
       st.width = mix(st.width, p[Width] * .01f, st.slew);
       st.volume = mix(st.volume, p[Level] * .01f, st.slew);
-      st.space = mix(st.space, p[Space] * .01f, st.slew);
       float power = sqrtf(.5f * wind[i]);
       float m = mid[i] + st.stolenM + power * st.center.sample();
       float s = side[i] + st.stolenS + power * st.edge.sample();
       st.stolenM = clean(st.stolenM * st.fade);
       st.stolenS = clean(st.stolenS * st.fade);
-      st.hall.process(m, s, st.space);
       float gain = .0714f * st.volume;
       float spread = 1.46f * st.width * s;
       *l++ = protect(gain * (m + spread));

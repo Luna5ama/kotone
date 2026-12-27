@@ -238,10 +238,6 @@ struct Voice {
   int first, second;
   bool played, seated, engaged;
 };
-struct Body {
-  float line[8][16384], lp[8];
-  int pos[8], len[8];
-};
 using UInt4 = unsigned __attribute__((ext_vector_type(4)));
 using Int4 = int __attribute__((ext_vector_type(4)));
 struct Section {
@@ -278,7 +274,6 @@ struct Piano {
   Bridge bridge;
   Action action;
   Voice voices[Voices];
-  Body board;
   int presses[88];
   float pedal, soft, fadeL, fadeR, fadeFall;
   Vec mix;
@@ -857,29 +852,6 @@ static void couple(Piano &p, float *l, float *r, int frames, float sr,
     r[i] += p.resonance * sum(right[i]);
   }
 }
-static void soundboard(Body &b, float &l, float &r, float sr, float wet) {
-  constexpr float ms[] = {.0137f, .0173f, .0231f, .0299f,
-                          .0373f, .0431f, .0539f, .0673f};
-  float total = 0;
-  for (int j = 0; j < 8; ++j) {
-    if (!b.len[j])
-      b.len[j] = int(fminf(ms[j] * sr, 16382.f)) | 1;
-    b.lp[j] += .58f * (b.line[j][b.pos[j]] - b.lp[j]);
-    if (fabsf(b.lp[j]) < 1.e-22f)
-      b.lp[j] = 0;
-    total += b.lp[j];
-  }
-  for (int j = 0; j < 8; ++j) {
-    float drive = (j & 1) ? l : r;
-    float next = drive * .19f + .78f * (b.lp[j] - total * .25f);
-    b.line[j][b.pos[j]] = fabsf(next) > 1.e-20f ? next : 0;
-    if (++b.pos[j] == b.len[j])
-      b.pos[j] = 0;
-  }
-  l += wet * (b.lp[0] - b.lp[2] + b.lp[4] - b.lp[6]);
-  r += wet * (b.lp[1] - b.lp[3] + b.lp[5] - b.lp[7]);
-}
-
 static bool closeDamper(Voice &v, Action &action, int start, int frames,
                         float sr, float pedal, const float *p, float *work) {
   // Cross-fade to the free top strings over the break in the dampers.
@@ -1138,7 +1110,7 @@ extern "C" void kotone_v1(Piano *s, float *l, float *r, unsigned frames,
   if (!frames)
     return;
   float pedal = lift(s->pedal, p);
-  Vec target = {expf(.115129255f * p[9]), p[6] / .9f, p[4], p[10]};
+  Vec target = {expf(.115129255f * p[9]), p[6] / .9f, 0, p[10]};
   if (!s->smoothing) {
     s->smoothing = 1 - expf(-210 / sr);
     s->fadeFall = expf(-1200 / sr);
@@ -1183,7 +1155,6 @@ extern "C" void kotone_v1(Piano *s, float *l, float *r, unsigned frames,
       mix =
           __builtin_elementwise_abs(mix - target) < Vec(1.e-7f) ? target : mix;
       caseSound(s->action, i, a, b, mix[3]);
-      soundboard(s->board, a, b, sr, mix[2]);
       float mid = .5f * (a + b), side = .5f * (a - b) * mix[1];
       a = mix[0] * (mid + side);
       b = mix[0] * (mid - side);

@@ -419,56 +419,17 @@ struct Voice {
   }
 };
 
-// A short eight-path hall. A Householder reflection preserves energy at
-// the junction. Each return loses more energy at high frequencies.
-struct Hallway {
-  static constexpr int mask = 16383;
-  float memory[8][mask + 1], filter[8], feedback[8], cut, low, bass;
-  unsigned index, delay[8];
-  void init(float sr) {
-    constexpr float paths[8] = {17.7f, 23.9f, 30.1f, 37.7f,
-                                43.1f, 51.3f, 57.9f, 67.1f};
-    for (int i = 0; i < 8; ++i) {
-      delay[i] = unsigned(fminf(mask, .001f * paths[i] * sr)) | 1u;
-      feedback[i] = expf(-6.908f * delay[i] / (.83f * sr));
-    }
-    cut = 1 - expf(-tau * 4800 / sr);
-    low = 1 - expf(-tau * 145 / sr);
-  }
-  void process(float &mid, float &side, float amount) {
-    float total = 0, a[8];
-    for (int k = 0; k < 8; ++k) {
-      float x = memory[k][(index - delay[k]) & mask];
-      filter[k] = clean(filter[k] + cut * (x - filter[k]));
-      total += a[k] = filter[k] * feedback[k];
-    }
-    bass = clean(bass + low * (mid - bass));
-    float send = mid - .65f * bass;
-    for (int k = 0; k < 8; ++k) {
-      float source = (k & 1 ? -send : send) + (k & 2 ? side : -side);
-      memory[k][index & mask] = source + .25f * total - a[k];
-    }
-    ++index;
-    mid +=
-        amount * .30f * (a[0] + a[1] - a[2] - a[3] + a[4] - a[5] - a[6] + a[7]);
-    side +=
-        amount * .44f * (a[0] - a[1] - a[2] + a[3] + a[4] + a[5] - a[6] - a[7]);
-  }
-};
-
 struct State {
   Voice voices[poly];
-  Hallway room;
   unsigned serial;
   float lift, crossover, lowerM, lowerS;
-  float wheel, pedal, pitch, slew, width, wet, volume, stealM, stealS, fade,
-      sideBass;
+  float wheel, pedal, pitch, slew, width, volume, stealM, stealS, fade,
+      sideBass, low;
   bool ready;
   void init(float sr, const float *p) {
-    room.init(sr);
+    low = 1 - expf(-tau * 145 / sr);
     pitch = 1;
     width = p[Width] * .01f;
-    wet = p[Hall] * .01f;
     volume = p[Level] * .01f;
     slew = 1 - expf(-180 / sr);
     fade = expf(-2250 / sr);
@@ -534,7 +495,6 @@ extern "C" void kotone_v1(void *state, float *l, float *r, unsigned frames,
         v.mix(mid, side, n, st.pitch, damp);
     for (int i = 0; i < n; ++i) {
       st.width += st.slew * (p[Width] * .01f - st.width);
-      st.wet += st.slew * (p[Hall] * .01f - st.wet);
       st.volume += st.slew * (p[Level] * .01f - st.volume);
       float m = mid[i] + st.stealM, s = side[i] + st.stealS;
       st.stealM = clean(st.stealM * st.fade);
@@ -546,9 +506,8 @@ extern "C" void kotone_v1(void *state, float *l, float *r, unsigned frames,
       st.lowerS = clean(st.lowerS + st.crossover * (s - st.lowerS));
       m += st.lift * (.56f * m - .52f * st.lowerM);
       s += st.lift * (.56f * s - .52f * st.lowerS);
-      st.room.process(m, s, st.wet);
-      // Keep the shared low end centered, including the hall return.
-      st.sideBass = clean(st.sideBass + st.room.low * (s - st.sideBass));
+      // Keep the shared low end centered.
+      st.sideBass = clean(st.sideBass + st.low * (s - st.sideBass));
       s -= .91f * st.sideBass;
       float gain = .296f * st.volume;
       *l++ = ceiling(gain * (m + st.width * s));

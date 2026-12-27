@@ -353,47 +353,13 @@ struct Voice {
   }
 };
 
-// The wood around the strings: four short, mutually fed delays. It gives the
-// note a size and a tail without a hall.
-struct Box {
-  static constexpr int size = 8192;
-  float line[4][size], damp[4], lowIn[2], lowSide;
-  int at;
-  void run(float l, float r, float sr, float amount, float &x, float &y) {
-    static constexpr float time[4] = {.0071f, .0113f, .0167f, .0229f};
-    const float dark = 1 - expf(-tau * 3800 / sr), keep = .52f + .26f * amount;
-    const float cut = 1 - expf(-tau * 190 / sr);
-    lowIn[0] = clean(lowIn[0] + cut * (l - lowIn[0]));
-    lowIn[1] = clean(lowIn[1] + cut * (r - lowIn[1]));
-    l -= lowIn[0];
-    r -= lowIn[1];
-    float o[4], total = 0;
-    for (int i = 0; i < 4; ++i) {
-      const int d = int(time[i] * sr);
-      damp[i] =
-          clean(damp[i] + dark * (line[i][(at - d) & (size - 1)] - damp[i]));
-      o[i] = damp[i];
-      total += o[i];
-    }
-    for (int i = 0; i < 4; ++i)
-      line[i][at] = clean((i & 1 ? r : l) + keep * (o[i] - .5f * total));
-    at = (at + 1) & (size - 1);
-    const float a = o[0] - o[2] + .5f * o[3], b = o[1] - o[3] + .5f * o[2];
-    const float side = .5f * (a - b);
-    lowSide = clean(lowSide + 2 * cut * (side - lowSide));
-    x = .5f * (a + b);
-    y = side - lowSide;
-  }
-};
-
 struct State {
   Voice voices[poly];
   unsigned serial;
   float wheel, wheelNow, pedal, bend, bendNow, slew, width, level, drive;
   float stolenLow, stolenMid, stolenSide, fade, dc, dcStep;
   float blow, blowStep;
-  float room, under[4], underStep, sideLow[2];
-  Box box;
+  float under[4], underStep, sideLow[2];
   bool ready;
   void init(float sr, const float *p) {
     slew = 1 - expf(-160 / sr);
@@ -402,7 +368,6 @@ struct State {
     width = p[Width] * .01f;
     level = loudness(p[Level]);
     drive = p[Drive] * .01f;
-    room = p[Case] * .01f;
     blowStep = 1 - expf(-1 / (.0008f * sr));
     underStep = 1 - expf(-tau * 75 / sr);
     ready = true;
@@ -499,7 +464,6 @@ extern "C" void kotone_v1(void *state, float *l, float *r, unsigned frames,
       st.level += st.slew * (loudness(p[Level]) - st.level);
       st.drive += st.slew * (p[Drive] * .01f - st.drive);
       const float a = low[i] + st.stolenLow, b = mid[i] + st.stolenMid;
-      st.room += st.slew * (p[Case] * .01f - st.room);
       const float s = 1.8f * st.width * (side[i] + st.stolenSide);
       st.stolenLow = clean(st.stolenLow * st.fade);
       st.stolenMid = clean(st.stolenMid * st.fade);
@@ -533,11 +497,8 @@ extern "C" void kotone_v1(void *state, float *l, float *r, unsigned frames,
       const float middle = .5f * (x + y);
       x = middle + half;
       y = middle - half;
-      float wetMid, wetSide;
-      st.box.run(x, y, sr, st.room, wetMid, wetSide);
-      wetSide *= 1.4f * st.width;
-      x += bottom + .7f * st.room * (wetMid + wetSide);
-      y += bottom + .7f * st.room * (wetMid - wetSide);
+      x += bottom;
+      y += bottom;
       st.dc = clean(st.dc + st.dcStep * (.5f * (x + y) - st.dc));
       const float gain = .164f * st.level;
       *l++ = ceiling(gain * (x - st.dc));

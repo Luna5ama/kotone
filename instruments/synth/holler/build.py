@@ -8,6 +8,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "tools"))
+from factory_rack import configure
 from pack import cpp_module, pack
 
 PANEL = [
@@ -105,7 +106,7 @@ def main():
         ["-Wall", "-Wextra", "-Werror", "-fno-math-errno", "-fdebug-compilation-dir=."],
         native=os.name == "nt" and not args.wasm_only,
     )
-    pack(manifest(), {"holler": module}, dest / "Holler.kotone")
+    pack(configure(manifest(), "Holler"), {"holler": module}, dest / "Holler.kotone")
     print(dest / "Holler.kotone", len(module[0]), list(module[1]))
 
 

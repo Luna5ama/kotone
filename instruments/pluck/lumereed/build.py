@@ -83,6 +83,7 @@ def main():
         )
     sys.path.insert(0, str(args.root.resolve() / "tools"))
     from factory import add_ensemble, calibrate
+    from factory_rack import configure
     from pack import cpp_module, pack
 
     key = "lume_reed"
@@ -99,7 +100,7 @@ def main():
     data = manifest()
     add_ensemble(data)
     calibrate(data)
-    pack(data, {key: module}, dest / "LumeReed.kotone")
+    pack(configure(data, "LumeReed"), {key: module}, dest / "LumeReed.kotone")
     print(
         dest / "LumeReed.kotone",
         "Wasm bytes",
