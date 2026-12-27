@@ -274,7 +274,10 @@ int main(int argc, char **argv) try {
     assert(s->current->rack.settings.save() == patch);
   }
   tell({{"type", "preset"}, {"index", 1}});
-  assert(s->current->rack.settings.save() == Json::object());
+  // Release Glass may have a factory output guard. In either build this
+  // must be precisely the destination preset, with no temporary routes.
+  assert(s->current->rack.settings.save() ==
+         s->current->pack["presets"][1].value("rack", Json::object()));
   assert(s->current->preset == 1);
   // No previous pattern, voice, steps, routes or effects may reach the next
   // sound. Check audio as well as the state that the panel receives.
@@ -369,7 +372,8 @@ int main(int argc, char **argv) try {
   assert(s->current->values[0] == .5);
   tell({{"type", "rack"}, {"rack", patch}});
   tell({{"type", "load"}, {"path", "Wire.kotone"}});
-  assert(s->current->rack.settings.save() == Json::object());
+  assert(s->current->rack.settings.save() ==
+         s->current->pack["presets"][s->current->preset].value("rack", Json::object()));
   compareDry();
   assert(s->error.is_null() && s->origin == "file" &&
          s->current->controls[0].slot == 3 &&
