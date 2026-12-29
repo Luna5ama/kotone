@@ -67,7 +67,7 @@ python -B "$src/build.py" --out "$out/portable" --wasm-only
 
 [build.py](build.py) 从 [voicings.py](voicings.py) 生成数值表并编译 [aurora.cpp](aurora.cpp)。乐器 ID 为 `music.aurora.drop-leads.20261226`，结构 ID 为 `aurora`。请保持现有旋钮顺序、预设 ID 和空间路由的语义 ID。发行入口默认只生成库内版。独立拨音版使用 ID 后缀 `.plucks` 和单独的固定增益表。直出版使用独立 ID 后缀 `.direct`，每个预设的固定输出增益比库内版低 7.2 dB。
 
-[verify.py](verify.py) 在 48 kHz 立体声插件输出下用 MIDI 60、力度 100、持音 2 秒和尾音 1 秒校准。保留预设效果，使用[固定增益表](../../../tools/factory_levels.json)。库内版按通道衰减 5.2 dB 后的 −18 LUFS-I 检验，直出版按插件输出 −20 LUFS-I 检验。四倍过采样估算真峰值。`--full` 还覆盖效果路由、低电平分层回拼、不同力度、控制器、快速抢音和多采样率。发行分类和通道响度由[发行测试](../../../tests/release_build.py)与[全库响度测试](../../../tools/check_loudness.py)分别检查。
+[verify.py](verify.py) 在 48 kHz 立体声插件输出下用 MIDI 60、力度 100、持音 2 秒和尾音 1 秒校准。保留预设效果，使用[固定增益表](../../../tools/factory_levels.json)。库内版按通道衰减 5.2 dB 后的 −20 LUFS-I 检验，直出版按插件输出 −20 LUFS-I 检验。四倍过采样估算真峰值。`--full` 还覆盖效果路由、低电平分层回拼、不同力度、控制器、快速抢音和多采样率。发行分类和通道响度由[发行测试](../../../tests/release_build.py)与[全库响度测试](../../../tools/check_loudness.py)分别检查。
 
 [perform.py](perform.py) 输出 48 kHz、24 位立体声 WAV 和原创演奏 MIDI。`Aurora - Quick.wav` 每 4 秒一个预设。`Aurora - Dry Wet.wav` 每 8 秒换一个，先去空间 4 秒，再带空间 4 秒。两条总览分别匹配到 −19.5 LUFS-I，峰值受限时保留余量。各自的 Study 文件用同一段 MIDI 渲染两遍，保留固定增益。双轨文件另有合奏总增益，见生成的 `Duos.json`。没有传递宿主速度的离线渲染器会按 MIDI 的微秒拍长把回声换算为毫秒，音色包内仍使用同步时值。
 

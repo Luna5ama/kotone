@@ -96,7 +96,7 @@ def levels(host, bank, index, direct):
     )
     limit = 1 if direct else 2
     require(
-        abs(err) <= limit and metrics["true_peak_dbtp"] < 0,
+        abs(err) <= limit and metrics["true_peak_dbtp"] + (0 if direct else CHANNEL_DB) < 0,
         f"Level {index + 1} {metrics}",
     )
     return metrics

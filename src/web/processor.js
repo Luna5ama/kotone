@@ -103,3 +103,85 @@ class KotoneProcessor extends AudioWorkletProcessor {
 }
 
 registerProcessor("kotone-v1", KotoneProcessor);
+
+// Two moving averages give a rounded attack with an exact, finite settling time.
+class Average {
+  constructor(length) {
+    this.values = new Float64Array(length);
+    this.reset();
+  }
+
+  reset() {
+    this.values.fill(1);
+    this.sum = this.values.length;
+    this.index = 0;
+  }
+
+  push(value) {
+    this.sum += value - this.values[this.index];
+    this.values[this.index] = value;
+    this.index = (this.index + 1) % this.values.length;
+    return this.sum / this.values.length;
+  }
+}
+
+class PlayerLimiter extends AudioWorkletProcessor {
+  constructor({ processorOptions: { lookahead } }) {
+    super();
+    this.ceiling = 1; // 0 dBFS sample peak, after the player fader.
+    this.release = -Math.expm1(-1 / (sampleRate * 0.055));
+    const delay = Math.max(1, Math.round(sampleRate * lookahead));
+    this.left = new Float32Array(delay);
+    this.right = new Float32Array(delay);
+    this.first = new Average(Math.floor(delay / 2) + 1);
+    this.second = new Average(Math.ceil(delay / 2) + 1);
+    this.window = delay + Math.round(sampleRate * 0.006);
+    this.peaks = new Float32Array(this.window + 2);
+    this.expires = new Float64Array(this.peaks.length);
+    this.port.onmessage = () => this.reset();
+    this.reset();
+  }
+
+  reset() {
+    this.first.reset();
+    this.second.reset();
+    this.left.fill(0);
+    this.right.fill(0);
+    this.head = this.tail = this.frame = 0;
+    this.gain = 1;
+  }
+
+  process([input], [[left, right]]) {
+    const { peaks, expires } = this;
+    const size = peaks.length;
+    for (let i = 0; i < left.length; i++, this.frame++) {
+      const l = input[0]?.[i] ?? 0, r = input[1]?.[i] ?? 0;
+      const peak = Math.max(Math.abs(l), Math.abs(r));
+      // Keep only descending, above-ceiling peaks. Each remains in the detector
+      // through the entire attack and another 6 ms to bridge waveform troughs.
+      if (this.head !== this.tail && expires[this.head] < this.frame)
+        this.head = (this.head + 1) % size;
+      if (peak > this.ceiling) {
+        while (this.head !== this.tail) {
+          const previous = (this.tail + size - 1) % size;
+          if (peaks[previous] > peak) break;
+          this.tail = previous;
+        }
+        peaks[this.tail] = peak;
+        expires[this.tail] = this.frame + this.window;
+        this.tail = (this.tail + 1) % size;
+      }
+      const target = this.head === this.tail ? 1 : this.ceiling / peaks[this.head];
+      this.gain = Math.min(target, this.gain + (1 - this.gain) * this.release);
+      const gain = this.second.push(this.first.push(this.gain));
+      const pos = this.frame % this.left.length;
+      left[i] = this.left[pos] * gain;
+      right[i] = this.right[pos] * gain;
+      this.left[pos] = l;
+      this.right[pos] = r;
+    }
+    return true;
+  }
+}
+
+registerProcessor("kotone-player-limiter", PlayerLimiter);

@@ -804,6 +804,13 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   }
   float central = direct * reg.projection[0] + p[28] * reg.projection[2];
   float lateral = direct * reg.projection[1] + p[28] * reg.projection[3];
+  // The treble can radiate more strongly to the sides than
+  // into the sum. Rebalance its projection before the global width
+  // control, so a high note never narrows a chord underneath it.
+  float topKey = clamp((key - 76.f) / 22.f, 0, 1);
+  float centre = topKey * topKey * (3.f - 2.f * topKey) * definition;
+  central += .22f * centre * (1.f + central);
+  lateral -= .17f * centre * (1.f + lateral);
   float same = 1.f + .5f * (central + lateral);
   float other = .5f * (central - lateral);
   float focus = p[21] * (.29f + .71f * clamp((key - 33) / 15.f, 0, 1)) *
@@ -1083,6 +1090,9 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   float spreadHz = p[3] + roll * 1.94f * p[3] * fmaxf(0.f, 1.f - p[3]) /
                               (1.f + 1.94f * p[3]);
   float bodyGain = p[23] * .115129255f;
+  // Fade out the extra low-order support where the long strings already
+  // excite the bass bridge. Keep the original voicing at zero articulation.
+  float bridgeWeight = BassBridge::lowRegister(key);
   int count = 0;
   float energy = 0, slowest = 0;
   // Bound the radiated level of each group from its excitation, pickup
@@ -1161,8 +1171,9 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
       float core = clamp((620.f - hz) / 360.f, 0.f, 1.f);
       float bassString = m.order <= 2 ? bass * (1.f - .35f * vel) : 0.f;
       float first = m.order == 1 ? (.22f + .49f * core) : .08f;
+      float support = 1.78f - .8f * definition * bridgeWeight;
       amp *= expf(bodyGain *
-                  (.60f * pressure + first * core * .42f + 1.78f * bassString));
+                  (.60f * pressure + first * core * .42f + support * bassString));
     }
     if (m.order > 1 && f > 440 && f < 4800) {
       // Support middle string partials after the first few wave returns.
@@ -1191,7 +1202,8 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
                                 : 0;
       if (m.order > 1)
         air += .19f * high;
-      amp *= expf(definition * (.56f * low * root - .19f * rasp +
+      float body = .56f * (1.f - bridgeWeight) * low * root;
+      amp *= expf(definition * (body - .19f * rasp +
                                 shading * air + colour));
     }
     woundRadiation(amp, m, key, f, cushion, winding, light);
@@ -1831,8 +1843,8 @@ extern "C" void kotone_v1(Piano *s, float *l, float *r, unsigned frames,
       float mid = .5f * (a + b), side = .5f * (a - b) * mix[1];
       a = mix[0] * (mid + side);
       b = mix[0] * (mid - side);
-      l[off + i] = a / sqrtf(1 + a * a);
-      r[off + i] = b / sqrtf(1 + b * b);
+      l[off + i] = a;
+      r[off + i] = b;
     }
   }
 }

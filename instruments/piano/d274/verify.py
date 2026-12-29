@@ -337,7 +337,7 @@ def check(args, folder):
         raise ValueError("Unexpected keybed control order")
     if controls[36:] != ["forte", "definition"]:
         raise ValueError("Unexpected forte or articulation control order")
-    common = {"keybed": 1, "attack": 2, "forte": 65, "definition": 100}
+    common = {"keybed": 1, "attack": 1, "forte": 65, "definition": 100}
     for i, preset in enumerate(data["presets"]):
         if not common.items() <= preset["values"].items():
             raise ValueError(f"Unexpected hammer settings for {preset['name']}")
@@ -356,7 +356,9 @@ def check(args, folder):
         (recital, "stage-20261225"),
         (player, "keys-20261225"),
     ):
-        x = render(preset, phrase(127), edit=neutral)
+        x = render(
+            preset, phrase(127), edit=neutral | {"width": recall[archived]["width"]}
+        )
         y = render(studio, phrase(127), edit=recall[archived])
         np.testing.assert_allclose(x, y, rtol=0, atol=2e-6)
     voicing_checks(render, recital)
@@ -379,6 +381,10 @@ def check(args, folder):
         for before, preset in enumerate(old["presets"]):
             new_id = archived.get(preset["id"], preset["id"])
             values = recall[new_id]
+            # Recall the previous listening position and attack profile.
+            if new_id in names:
+                old_width = {"studio": 0.97, "0": 0.914, "pianist": 0.945}
+                values = values | {"width": old_width[new_id], "attack": 2.0}
             if not preset["values"].items() <= values.items():
                 raise ValueError(f"Changed legacy settings for {new_id}")
             if preset["id"] not in (*archived, "classic", "studio") and not args.full:

@@ -29,7 +29,7 @@ python tools/release.py --list
 
 ### 新检出复用已发行的模型
 
-没有上述本机输入时，可从自己信任的完整 Kotone 发行包复用 F308、D274 和跳珠。其余乐器和插件仍从当前源码构建。复用会保留原包中这三件乐器的声音、名称与预设，修改它们的源码后应使用本机输入重新编译。
+没有上述本机输入时，可从自己信任的完整 Kotone 发行包复用 F308、D274 和跳珠。跳珠须来自包含 Wasm 的格式 2 发行包。其余乐器和插件仍从当前源码构建。复用会保留原包中这三件乐器的声音、名称与预设，修改它们的源码后应使用本机输入重新编译。
 
 ```powershell
 python tools/release.py --reuse-banks D:/releases/Kotone-Library-Win64.zip --out build/rebuilt.zip
@@ -42,7 +42,7 @@ python tools/release.py --reuse-banks D:/releases/Kotone-Library-Win64.zip --out
 按[乐器目录约定](../instruments/AGENTS.md)放在 `instruments/<类型>/` 或其子目录。每件选一种入口。
 
 - `build.py` 或 `build_*.py` 接收 `--out 目录`，把最终 `.kotone` 直接写到该目录。适合 Rust、定制表生成和多步骤建模。脚本从仓库根启动，按自身路径定位源码。
-- `名称.instrument.json` 使用下文的乐器清单，去掉 `modules`。每个结构对应同级的 `<结构ID>.cpp`，额外头文件可放同级 `.local/`。格式 2 生成 Wasm 和原生 Bitcode，格式 1 仅为保留旧主奏的原生 ABI。
+- `名称.instrument.json` 使用下文的乐器清单，去掉 `modules`。每个结构对应同级的 `<结构ID>.cpp`，额外头文件可放同级 `.local/`。格式 2 生成 Wasm 和原生 Bitcode，格式 1 仅用于兼容旧版原生乐器。
 - 单独放入已完成的 `.kotone`，验证后收录，旧 JSON 包会转成 ZIP。只使用可信来源的构建脚本和乐器。
 
 隐藏目录、`build/` 和 `__pycache__/` 不参加扫描。默认预设和音量属于各乐器自身的构建输入。`tools/factory.py` 仅保存已有乐器的特殊校准配方。新增乐器无需在这里登记。网页播放器的固定分享编号另行维护。
@@ -178,15 +178,20 @@ extern "C" void kotone_v1(void* state, float* left, float* right,
 
 ## 出厂响度
 
-Kotone 新增或修改音色时，逐个校准出厂预设。用 velocity 100 的单音，经过 FL Studio 通道 −5.2 dB 衰减后，目标为 −18 LUFS-I，合格范围为 −20 到 −16 LUFS-I。普通音色用 MIDI 60，贝斯用 MIDI 36，按住 2 秒再收录 1 秒尾音。在 48 kHz 立体声下保留预设效果，除通道衰减外关闭外部处理。用固定增益校准，保留力度动态，复测响度和峰值。
+Kotone 新增或修改音色时，逐个校准出厂预设。用 velocity 100 的单音，经过 FL Studio 通道 −5.2 dB 衰减后，目标为 −20 LUFS-I，合格范围为 −22 到 −18 LUFS-I。普通音色用 MIDI 60，贝斯用 MIDI 36，按住 2 秒再收录 1 秒尾音。在 48 kHz 立体声下保留预设效果，除通道衰减外关闭外部处理。用固定增益校准，保留力度动态，复测响度和峰值。
 
-桌面版从 0.6.1 起在效果链之后、输出软限幅之前使用每个预设的固定增益 `outputGainDb`。旧快照缺省为 0 dB。发行脚本按乐器 ID 和预设 ID 从 [校准表](../tools/factory_levels.json) 写入增益并启用峰值保护。表中数值是绝对值，重复打包不会累加。新增预设先测量，再将原增益加上目标与实测的差值，重新打包并复测。力度、音高、时值和复音数都会影响实际响度。
+桌面版在效果链之后统一应用预设固定增益 `outputGainDb`，没有效果的直通路径也用同一增益。旧快照缺省为 0 dB。发行脚本按乐器 ID 和预设 ID 从[校准表](../tools/factory_levels.json)写入绝对值，Aurora 分层使用[独立表](../instruments/synth/aurora/parts/levels.json)的 `solo` 列。新增预设先测量，再将原增益加上目标与实测的差值，重新打包并复测。短促音色可在合格范围内多留峰值余量。网页播放器按[独立路径校准](web.md#web-levels)。
 
-安装 pedalboard、mido、numpy 和 pyloudnorm，解压发行包后运行以下检查。传入含分类子目录的整个音色库。脚本在插件输出上模拟 −5.2 dB 通道衰减，分别记录插件直出响度（`plugin_lufs`）、衰减后响度（`lufs`）和插件直出采样峰值（`peak_dbfs`）。衰减后偏差超过 2 LU 或直出采样峰值达到 0 dBFS 时返回失败。
+安装 pedalboard、mido、numpy、scipy 和 pyloudnorm，解压发行包后运行以下检查。脚本记录插件浮点直出响度和采样峰值，另报模拟 FL 通道衰减后的响度、采样峰值和四倍重采样估计的真峰值。通道后响度偏差超过 2 LU 或采样峰值达到 0 dBFS 时返回失败。直出可以超出满刻度，导出到定点格式前需检查实际演奏的总线余量。参见[本次修订](#linear-output)。
 
 ```powershell
 python tools/check_loudness.py Kotone/Kotone.vst3 Kotone/Instruments build/single-note.json
 ```
+
+<a id="linear-output"></a>
+### 2026-12-28 线性输出
+
+此前全库按通道后 −18 LUFS-I 校准，效果链在绝对值 0.72 以上逐声道软削波。移除该处理后，旧快照里的 `rack.protect` 不再生效。F308 和 D274 也去掉了模型末端的饱和曲线，保留发声模型内部的非线性。单音校准覆盖 52 件乐器的 132 个预设。Flint Held 的通道后采样峰值为 −0.15 dBFS，估计真峰值为 +0.13 dBTP，实际混音需要额外余量。
 
 ### 2026-12-26 单音校准修订
 
@@ -204,8 +209,8 @@ python instruments/violin/build_arco.py --out build/dist
 python instruments/pluck/lumereed/build.py --out build/dist
 python instruments/synth/lumegrove/build.py --out build/dist
 npm --prefix src/web run build
-# 可选的 Windows VST3 专用乐器，单独存放，保留旧格式。
-python tools/factory.py "originals/Ricochet.kotone" "originals/Edge.kotone" --out build/vst-only
+# 导入会保留原包的格式。旧格式 1 需要从源码重建才能获得 Wasm。
+python tools/factory.py "originals/Ricochet.kotone" "originals/Edge.kotone" --out build/dist
 ```
 
 VST3 直接打开 `build/dist/` 下的乐器，网页使用同一份包裁去 Bitcode 的副本。已经保存的工程快照、试听链接中的自定义旋钮和播放器主音量继续生效。D-274 等乐器的资料来源和改动说明见[乐器署名](../instruments/CREDITS.txt)。

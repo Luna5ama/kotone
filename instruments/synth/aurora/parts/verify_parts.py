@@ -56,7 +56,7 @@ def config(part, bank):
     require("wave" not in knobs and "lower" not in knobs, part.code)
     require(("pluckDecay" in knobs) == (part.role == "Pluck"), part.code)
     require("upper" not in knobs or "upper" in part.oscillators, part.code)
-    require(bank["presets"][0]["rack"]["protect"], part.code)
+    require("protect" not in bank["presets"][0]["rack"], part.code)
     for knob in bank["controls"]:
         v = knobs[knob["id"]]
         require(knob["min"] <= v <= knob["max"] and knob["default"] == v,

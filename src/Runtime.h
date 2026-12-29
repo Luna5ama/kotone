@@ -159,6 +159,7 @@ using Slots = std::array<std::string, Num>;
 #include "Rack.h"
 struct Runtime {
   rack::Rack rack;
+  float outputGain = 1;
   Json pack;
   std::shared_ptr<const std::string> archive;
   Bank bank() const { return {pack, archive}; }
@@ -250,7 +251,7 @@ struct Runtime {
     auto &selected = bank.at(index);
     float trim = selected.value("outputGainDb", 0.f);
     require(std::isfinite(trim) && trim >= -60 && trim <= 36);
-    rack.fx.outputGain = rack::db(trim);
+    outputGain = rack::db(trim);
     moduleKey = selected.at("structure").get<std::string>();
     auto &defs = pack.at("controls");
     require(defs.is_array() && defs.size() <= Num);
@@ -354,6 +355,12 @@ struct Runtime {
             code->render(state->bytes, left, right, n, rate, knobs, event, hz,
                          amount);
         });
+    // The dry fast path bypasses the rack. Apply the same final trim to both paths.
+    if (outputGain != 1)
+      for (unsigned i = 0; i < frames; ++i) {
+        l[i] *= outputGain;
+        r[i] *= outputGain;
+      }
   }
   std::string snapshot() {
     Json v = Json::array();

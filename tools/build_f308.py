@@ -505,7 +505,7 @@ def package(output, wasm_only=False, reference_level=False, *, direct=False):
     if direct:
         controls[4] = controls[4] | {
             "name": "Room return",
-            "description": "额外房间反射。五个预设都默认关闭，琴弦和板体仍会发声。",
+            "description": "额外房间反射由共用 Reverb 控制，关闭后保留琴弦和板体的声音。",
         }
         extra = direct_controls()
         controls.extend(extra)

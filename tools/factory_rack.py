@@ -8,6 +8,23 @@ import math
 
 from arp import IDS
 
+# Additive return, decay (s), pre-delay (ms), stereo return width (%).
+# Leave the close microphones and the legacy board/rt slots untouched.
+GRAND_ROOMS = {
+    "F308 Model": {
+        "0": (0.21, 1.75, 9, 116),  # Concert
+        "1": (0.16, 1.50, 6, 110),  # Felt
+        "2": (0.24, 1.90, 10, 120),  # Open lid
+        "3": (0.10, 1.10, 5, 100),  # Stage
+        "classic": (0.18, 1.60, 8, 112),
+    },
+    "D274": {
+        "studio": (0.20, 1.60, 8, 120),
+        "0": (0.25, 1.85, 11, 124),  # Recital
+        "pianist": (0.18, 1.45, 6, 114),
+    },
+}
+
 
 def configure(data, name):
     data["dsp"]["factoryRack"] = name
@@ -125,19 +142,18 @@ def configure(data, name):
             room(0.005 * take("hall"), 1.22, 82, 8, 145, 6300)
         elif name == "Ebon":
             room(0.003 * take("case"), 0.24, 32, 0, 310, 4400)
-        elif name in ("D274", "F308 Model"):
-            room(
-                0.5 * take("board"),
-                take("rt") if name == "D274" else 1.1,
-                86,
-                0,
-                65,
-                5100,
-            )
+        elif name in GRAND_ROOMS:
+            wet = 0.5 * take("board")
+            tail = take("rt") if name == "D274" else 1.1
+            # Keep the original send for single-mic measurement builds.
+            if "perspective" in values or data["defaultPreset"] == "studio":
+                wet, tail, pre, width = GRAND_ROOMS[name][preset["id"]]
+                params["verbWidth"] = width
+                room(wet, tail, 86, pre, 135, 5100)
+            else:
+                room(wet, tail, 86, 0, 65, 5100)
         else:
             raise ValueError(name)
-        if name in ("Aeria", "Holler", "Tutti") and any(enabled.values()):
-            rack["protect"] = True
         if gain != 1:
             params["level"] = round(20 * math.log10(gain), 4)
         preset["rack"] = rack

@@ -135,8 +135,7 @@ def check(vst, folder, dest):
             muted = {f"mix{i + 1}": 0 for i in range(len(labels))}
             load(p, path, **muted)
             assert abs(render(p, notes)).max() == 0
-            # The calibrated release applies nonlinear peak protection to
-            # the sum. Verify additivity below its knee, after testing full level.
+            # Check layer additivity at a second, lower output setting.
             load(p, path, output=25)
             combined = render(p, notes)
             stems = []

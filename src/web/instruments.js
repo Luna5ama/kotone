@@ -100,7 +100,7 @@ export class Rack {
 
   apply(values) {
     this.values = { ...values };
-    for (const c of this.pack.controls) this.audio.synth?.control(c.id, this.values[c.id]);
+    for (const c of this.pack.controls) if (!c.retired) this.audio.synth?.control(c.id, this.values[c.id]);
     this.draw();
   }
 
@@ -128,7 +128,7 @@ export class Rack {
     });
     $("compare").textContent = this.bank ? "A  /  [ B ]" : "[ A ]  /  B";
     $("knobs").replaceChildren();
-    for (const c of this.pack.controls) this.dial(c);
+    for (const c of this.pack.controls) if (!c.retired) this.dial(c);
   }
 
   dial(c) {

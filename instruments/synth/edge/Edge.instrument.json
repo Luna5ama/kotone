@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "instrumentId": "dev.luna5ama.frontline",
   "name": "锋芒  Edge • Lead",
   "controls": [
@@ -186,12 +186,6 @@
   "dsp": {
     "abiVersion": 1,
     "stateVersion": 1,
-    "portableEntry": true,
-    "targets": [
-      {
-        "triple": "x86_64-pc-windows-msvc",
-        "llvmVersion": "22.1.8"
-      }
-    ]
+    "portableEntry": true
   }
 }

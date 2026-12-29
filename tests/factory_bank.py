@@ -26,14 +26,14 @@ def check(path, folder):
         for values in bank.values():
             assert c["min"] <= values[c["id"]] <= c["max"], (name, c["id"])
     if key in LEGACY:
-        assert data["formatVersion"] == 1 and default[gain] == level
+        assert data["formatVersion"] in (1, 2) and default[gain] == level
     elif name == "D274" and data["defaultPreset"] == "studio":
         assert data["formatVersion"] == 2 and list(bank) == ["studio", "0", "pianist"]
         assert default[gain] == 2.12
         assert bank["0"].items() >= STUDIO[name].items()
         assert list(data["modules"]) == ["resonance_d274"]
         assert all(p["structure"] == "resonance_d274" for p in data["presets"])
-        assert all(v["forte"] == 65 and v["attack"] == 2 for v in bank.values())
+        assert all(v["forte"] == 65 and v["attack"] == 1 for v in bank.values())
     else:
         assert data["formatVersion"] == 2 and bank["classic"][gain] == level
         studio = STUDIO[name]
@@ -56,6 +56,24 @@ def check(path, folder):
             room = "space" if "space" in default else "room"
             assert bank["insert"] == default | {"ensemble": 0, room: 0}
             assert default["harmonics"] > 0 and default["ensemble"] > 0
+    if data["dsp"].get("factoryRack") == name and (
+        (name == "D274" and data["defaultPreset"] == "studio")
+        or (name == "F308 Model" and "perspective" in default)
+    ):
+        rooms = {}
+        for p in data["presets"]:
+            rack = p["rack"]
+            assert rack["enabled"]["reverb"] and "protect" not in rack
+            params = rack["params"]
+            assert 0 < params["verbMix"] < 25 and params["pre"] > 0
+            # The mix crossfade must not attenuate the direct piano.
+            dry = (1 - params["verbMix"] / 100) * 10 ** (params["level"] / 20)
+            assert abs(dry - 1) < 1e-5
+            rooms[p["id"]] = params["tail"]
+        if name == "D274":
+            assert rooms["pianist"] < rooms["studio"] < rooms["0"]
+        else:
+            assert rooms["3"] < rooms["1"] < rooms["classic"] < rooms["0"] < rooms["2"]
     # This also checks every binary, original preset order and control ID.
     assert read_bank(prepare(path, folder)) == data, name
     return True

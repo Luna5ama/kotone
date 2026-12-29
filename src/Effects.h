@@ -324,7 +324,6 @@ struct EffectsRack {
   // Opt-in voices can run the first insert before their own post-processing.
   int decimateSlot = -1;
   Decimator decimator{};
-  float outputGain = 1;
   ChorusUnit chorus;
   EchoUnit echo;
   Space space;
@@ -401,20 +400,6 @@ struct EffectsRack {
         break;
       }
     }
-    // Calibrate after nonlinear effects so that drive and wet/dry stay intact.
-    if (outputGain != 1)
-      for (auto *channel : out)
-        for (int i = 0; i < n; i++)
-          channel[i] *= outputGain;
-    // The factory safety curve must also catch peaks from the stereo returns.
-    if (cfg.protect)
-      for (auto *channel : out)
-        for (int i = 0; i < n; i++) {
-          float &x = channel[i];
-          float over = std::abs(x) - .72f;
-          if (over > 0)
-            x = std::copysign(.72f + over / (1 + 4.5f * over), x);
-        }
   }
 };
 } // namespace rack

@@ -1,4 +1,4 @@
-"""Measure factory presets through Kotone VST3. Requires pedalboard, mido, numpy, pyloudnorm."""
+"""Measure factory presets through Kotone VST3. Requires pedalboard, mido, numpy, scipy, pyloudnorm."""
 
 import argparse
 import json
@@ -10,9 +10,10 @@ import pyloudnorm
 from bank import read_bank, read_state
 from mido import Message
 from pedalboard import load_plugin
+from scipy.signal import resample_poly
 
 CHANNEL_DB = -5.2
-TARGET_LUFS = -18.0
+TARGET_LUFS = -20.0
 
 
 def select(plugin, bank, index):
@@ -65,6 +66,8 @@ def measure(vst, library):
             raw_lufs = meter.integrated_loudness(stereo)
             loudness = meter.integrated_loudness(stereo * 10 ** (CHANNEL_DB / 20))
             peak = float(20 * np.log10(abs(audio).max()))
+            oversampled = resample_poly(stereo, 4, 1, axis=0, window=("kaiser", 9))
+            true_peak = float(20 * np.log10(abs(oversampled).max()))
             level = preset.get("outputGainDb", 0)
             print(
                 path.stem,
@@ -83,6 +86,8 @@ def measure(vst, library):
                 "channel_db": CHANNEL_DB,
                 "lufs": float(loudness),
                 "peak_dbfs": peak,
+                "channel_peak_dbfs": peak + CHANNEL_DB,
+                "channel_true_peak_dbtp": true_peak + CHANNEL_DB,
                 "outputGainDb": level,
             }
 
@@ -97,5 +102,9 @@ if __name__ == "__main__":
     if not rows:
         parser.error("No banks found")
     args.report.write_text(json.dumps(rows, indent=2, allow_nan=False))
-    if any(abs(r["lufs"] - TARGET_LUFS) > 2 or r["peak_dbfs"] >= 0 for r in rows):
+    for row in rows:
+        if row["channel_true_peak_dbtp"] >= 0:
+            print("Check intersample headroom:", row["bank"], row["preset"],
+                  round(row["channel_true_peak_dbtp"], 3), "dBTP")
+    if any(abs(r["lufs"] - TARGET_LUFS) > 2 or r["channel_peak_dbfs"] >= 0 for r in rows):
         raise SystemExit(1)

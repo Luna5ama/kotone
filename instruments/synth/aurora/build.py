@@ -285,7 +285,7 @@ def rack(p):
         connect("verbMix", mix / 100),
         connect("level", p.space_trim / 72),  # rack level spans -60 to +12 dB
     ]
-    return {"enabled": enabled, "params": params, "routes": routes, "protect": True}
+    return {"enabled": enabled, "params": params, "routes": routes}
 
 
 def manifest(direct_20=False):
@@ -314,12 +314,12 @@ def manifest(direct_20=False):
         }
     )
     if direct_20:
-        # The desktop library is calibrated to -18 LUFS after -5.2 dB.
+        # The desktop library is calibrated to -20 LUFS after -5.2 dB.
         # Keep the direct-output bank independent and use a static trim.
         bank["instrumentId"] = ID + ".direct"
         bank["name"] = "极光  Aurora • Direct −20"
         for preset in bank["presets"]:
-            preset["outputGainDb"] = round(preset["outputGainDb"] - 7.2, 3)
+            preset["outputGainDb"] = round(preset["outputGainDb"] - 5.2, 3)
     return bank
 
 

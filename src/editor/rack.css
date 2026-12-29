@@ -289,33 +289,6 @@
 .kr-chain .kr-power[aria-pressed=true] { color: var(--mod); background: var(--soft); }
 .kr-arrows { display: flex; flex-direction: column; }
 .kr-arrows button { display: flex; padding: 3px 5px; font-size: 14px; color: var(--quiet); }
-.kr-chain .kr-protect {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 550;
-  width: 100%;
-  border-top: 1px solid var(--rail);
-  border-radius: 0;
-  padding: 15px 8px 6px;
-  margin: 10px 0 0;
-  color: var(--hint);
-  background: transparent;
-}
-.kr-protect i { width: 29px; height: 16px; padding: 3px; border-radius: 10px; background: var(--outline); }
-.kr-protect i::after {
-  content: "";
-  display: block;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--face);
-  transition: transform .12s;
-}
-.kr-protect[aria-pressed=true] i { background: var(--accent); }
-.kr-protect[aria-pressed=true] i::after { transform: translateX(13px); }
 .kr-unit { padding: 16px 18px 19px; }
 .kr-section:last-child, .kr-fx .kr-chain { margin-bottom: 0; }
 .kr-unit-head { margin-bottom: 14px; gap: 12px; }
@@ -521,7 +494,6 @@
   .kr-fx { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .kr-chain { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 3px; }
   .kr-chain-title { display: none; }
-  .kr-chain .kr-protect { padding: 8px 5px 2px; grid-column: 1 / -1; margin-top: 0; }
   .kr-chain .kr-row { padding: 0 3px; margin: 0; }
   .kr-grip { padding-block: 5px; }
   .kr-chain .kr-power { padding: 5px; font-size: 16px; }

@@ -1,6 +1,6 @@
 // Edge lead. Phase-coherent unison per note, no recorded material.
 // Amplitudes describe a smooth spectral envelope, independent of note timing.
-#include <cmath>
+#include <math.h>
 namespace {
 constexpr float tau = 6.28318530718f;
 constexpr int count = 13;

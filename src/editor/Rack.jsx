@@ -463,14 +463,6 @@ function Effects({ selected, select }) {
             </div>
           </div>
         ))}
-        <button
-          className="kr-protect"
-          data-active={!!rack.protect}
-          aria-pressed={!!rack.protect}
-          onClick={() => edit({ protect: !rack.protect })}
-        >
-          {tr("Output soft clip", "输出软限幅")} <i />
-        </button>
       </div>
       <div className="kr-section kr-unit" data-unit={selected}>
         <div className="kr-row kr-unit-head">

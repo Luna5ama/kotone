@@ -213,8 +213,8 @@ struct Extension {
 
 #ifdef F308_DIRECT
 #include "UpperStrings.h"
-#include "BassBridge.h"
 #endif
+#include "BassBridge.h"
 struct Voice {
 #ifdef F308_DIRECT
   UpperStrings upper;
@@ -556,6 +556,9 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
   float stroke = Direct ? sqrtf(1.f - .70f * p[23]) : 1.f;
   volume *= stroke;
   float bass = Direct ? clamp((54.f - key) / 18.f, 0, 1) : 0;
+  // Ease out the extra body of the wound courses, leaving the middle
+  // register's fundamental and the upper strings at their fitted balance.
+  float wound = BassBridge::lowRegister(key);
   float flight = rate * (travel + coeff(6) - .0016f * bass) * p[12];
   v.lag =
       int(fmaxf(0, flight * (1.f - .50f * (1.f - stroke)) - v.contacts / 2));
@@ -580,8 +583,8 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
     // Keep their initial low thump behind the resolved contact partials.
     float plain = clamp((key - 33) / 24.f, 0, 1);
     float surface = clamp(.16f + .36f * clarity, 0, 1);
-    rapid = .82f + plain * (.27f + .68f * surface) + .32f * bass;
-    v.coating = .83f - .14f * plain - .16f * plain * surface - .15f * bass;
+    rapid = .82f + plain * (.27f + .68f * surface);
+    v.coating = .83f - .14f * plain - .16f * plain * surface;
     v.frontStep = expf(-1 / (rate * (.00321f + .00128f * (1 - vel)) *
                              (1 - .35f * plain * surface)));
 #ifdef F308_DIRECT
@@ -691,7 +694,8 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
       // Give the bottom courses more fundamental and carry the first
       // partial into the middle register, without raising the whole note.
       float root = clamp((545.f - f) / 230.f, 0, 1);
-      float body = m.order == 1 ? .29f + .12f * bass : .19f * bass;
+      float body = m.order == 1 ? .29f + .12f * bass - .21f * wound
+                                : .19f * bass - .12f * wound;
       amp *= expf(root * body);
       // Cap the prompt contribution of prominent upper modes relative
       // to this key's calibrated pressure. The slower string remains.
@@ -715,8 +719,8 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
       g.prompt[lane] -= (1 - g.prompt[lane]) * tap;
       // Let the fundamental and low orders bloom behind the hammer.
       // Compensate the prompt path to preserve the initial contact.
-      float fill = .30f * clamp((690.f - f) / 295.f, 0, 1) +
-                   .35f * clamp((246.f - f) / 106.f, 0, 1);
+      float fill = (.30f - .10f * wound) * clamp((690.f - f) / 295.f, 0, 1) +
+                   (.35f - .27f * wound) * clamp((246.f - f) / 106.f, 0, 1);
       if (m.order > 1) {
         float q = f / 840.f - 840.f / f;
         fill += .19f * clamp((82.f - key) / 12.f, 0, 1) / (1 + q * q);
@@ -1158,8 +1162,8 @@ extern "C" void kotone_v1(Piano *s, float *l, float *r, unsigned frames,
       float mid = .5f * (a + b), side = .5f * (a - b) * mix[1];
       a = mix[0] * (mid + side);
       b = mix[0] * (mid - side);
-      l[off + i] = a / sqrtf(1 + a * a);
-      r[off + i] = b / sqrtf(1 + b * b);
+      l[off + i] = a;
+      r[off + i] = b;
     }
   }
 }

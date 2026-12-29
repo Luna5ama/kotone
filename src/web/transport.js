@@ -1,5 +1,8 @@
 import { loadInstrument } from "./kotone.js";
 import { at, clamp } from "./midi.js";
+import levels from "../../tools/web_levels.json" with { type: "json" };
+
+const lookahead = 0.003;
 
 export class Transport {
   playing = false;
@@ -38,19 +41,21 @@ export class Transport {
     return this.position(0);
   }
   get visualTime() {
-    return this.position(this.context?.outputLatency || this.context?.baseLatency || 0);
+    return this.position(lookahead + (this.context?.outputLatency || this.context?.baseLatency || 0));
   }
 
   // Reuse the startup context when the browser requires a user gesture to resume.
   async unlock() {
     if (!this.context) {
       const context = (this.context = new AudioContext({ latencyHint: "interactive" }));
+      this.trim = context.createGain();
       this.master = context.createGain();
+      this.trim.connect(this.master);
       this.analyser = context.createAnalyser();
       this.analyser.fftSize = 1024;
       this.wave = new Float32Array(this.analyser.fftSize);
       this.bins = new Uint8Array(this.analyser.frequencyBinCount);
-      this.master.connect(this.analyser).connect(context.destination);
+      this.analyser.connect(context.destination);
       this.master.gain.value = this.muted ? 0 : this.volume;
     }
     if (this.context.state !== "running") await this.context.resume();
@@ -68,7 +73,20 @@ export class Transport {
       for (const c of next.controls) {
         if (Number.isFinite(values?.[c.id])) next.control(c.id, clamp(values[c.id], c.min, c.max));
       }
-      next.node.connect(this.master);
+      // loadInstrument has already registered the processors in this context.
+      if (!this.limiter) {
+        this.limiter = new AudioWorkletNode(this.context, "kotone-player-limiter", {
+          channelCount: 2, channelCountMode: "explicit", outputChannelCount: [2],
+          processorOptions: { lookahead },
+        });
+        this.limiter.onprocessorerror = () => this.onError(Error("Limiter stopped"));
+        this.master.connect(this.limiter).connect(this.analyser);
+      }
+      // Wasm runs without the desktop rack. Its measured trim already includes
+      // the channel reference. The user's volume remains independent.
+      const db = levels[pack.instrumentId]?.[next.preset.id];
+      this.trim.gain.value = Number.isFinite(db) ? 10 ** (db / 20) : 1;
+      next.node.connect(this.trim);
     } catch (error) {
       next.dispose();
       throw error;
@@ -136,6 +154,7 @@ export class Transport {
     this.offset = Math.max(0, pos);
     if (!this.synth) return;
     this.synth.reset();
+    this.limiter.port.postMessage("reset");
     this.start = this.context.currentTime + 0.025;
     if (this.playing) {
       this.segment(this.offset, this.start);

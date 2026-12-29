@@ -392,7 +392,7 @@ int main(int argc, char **argv) try {
   tell({{"type", "rackEdit"}, {"patch", {{"protect", true}}}});
   auto automated = s->current->rack.settings.save();
   assert(automated["params"]["level"] == -12 &&
-         automated["params"]["eq1Slope"] == 5 && automated["protect"] == true);
+         automated["params"]["eq1Slope"] == 5 && !automated.contains("protect"));
   s->current->play(left, right, 32, 48000);
   assert(s->current->rack.play.v[rack::Gain] == -12);
   assert(s->current->single().manifest["presets"][0]["rack"] == automated);

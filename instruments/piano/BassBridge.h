@@ -5,11 +5,19 @@
 struct BassBridge {
   float x, y, c, s, drive, rise, step;
 
+  // Keep the middle register's body intact even when a bass note is held.
+  // Each course gets its own weight, fading over the octave from C2 to C3.
+  static float lowRegister(int key) {
+    float t = fminf(1.f, fmaxf(0.f, (48.f - key) / 12.f));
+    return t * t * (3.f - 2.f * t);
+  }
+
   void strike(float frequency, float rate, float decay, float pressure) {
     // Turn down the additional projection as the measured one takes over.
     float bottom = fminf(1.f, fmaxf(0.f, (frequency - 26.f) / 18.f));
     float top = fminf(1.f, fmaxf(0.f, (65.f - frequency) / 10.f));
-    drive = pressure * bottom * top * top * (3.f - 2.f * top);
+    // Supplement the fitted fundamental without doubling its full pressure.
+    drive = .58f * pressure * bottom * top * top * (3.f - 2.f * top);
     if (drive <= 0)
       return;
     float angle = Tau * frequency / rate;

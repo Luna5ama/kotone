@@ -1,137 +1,137 @@
 {
   "music.scatter.supersaw-arp.20261225": {
-    "drop": 15.695,
-    "centre": 12.98,
-    "pong": 17.636,
-    "climb": 15.152,
-    "triplet": 14.732,
-    "rush": 14.081,
-    "pulse": 19.281,
-    "clean": 15.57
+    "drop": 13.646,
+    "centre": 10.946,
+    "pong": 15.507,
+    "climb": 13.09,
+    "triplet": 12.675,
+    "rush": 12.067,
+    "pulse": 17.242,
+    "clean": 13.537
   },
   "music.alloy.drop-midbass.20261225": {
-    "drop": 12.412,
-    "burn": 11.874,
-    "glass": 13.581,
-    "punch": 20.515,
-    "hold": 11.406,
-    "insert": -1.381
+    "drop": 10.412,
+    "burn": 9.874,
+    "glass": 11.581,
+    "punch": 18.442,
+    "hold": 9.406,
+    "insert": -3.381
   },
   "music.ebon.piano-midbass.20261224": {
-    "full": 17.763,
-    "wall": 17.594,
-    "velvet": 18.559,
-    "struck": 26.579,
-    "stab": 20.551,
-    "whole": 18.914,
-    "driven": 15.962
+    "full": 15.763,
+    "wall": 15.594,
+    "velvet": 16.559,
+    "struck": 22.094,
+    "stab": 18.139,
+    "whole": 16.913,
+    "driven": 13.962
   },
   "music.prism.flux.20261226": {
-    "pulse": 18.927,
-    "held": 26.688
+    "pulse": 16.925,
+    "held": 24.502
   },
   "music.prism.trench.20261226": {
-    "pulse": 17.363,
-    "held": 16.549
+    "pulse": 15.363,
+    "held": 14.549
   },
   "org.example.kotone.glass": {
-    "clear": 19.854,
-    "bell": 15.788,
-    "chime": 16.833
+    "clear": 17.806,
+    "bell": 13.788,
+    "chime": 14.833
   },
   "music.prism.cirrus.20261226": {
-    "held": 24.778
+    "held": 22.752
   },
   "dev.luna5ama.frontline": {
-    "0": 19.255,
-    "1": 19.415,
-    "2": 18.943
+    "0": 17.254,
+    "1": 17.415,
+    "2": 16.943
   },
   "music.prism.flint.20261226": {
-    "held": 22.676
+    "held": 17.799
   },
   "music.prism.prism.20261226": {
-    "held": 17.575
+    "held": 15.575
   },
   "music.tutti.orchestra-hit.20261213": {
-    "tutti": 15.314,
-    "disc": 15.95,
-    "cut": 16.45,
-    "stage": 17.23,
-    "pit": 13.877
+    "tutti": 13.242,
+    "disc": 13.399,
+    "cut": 14.231,
+    "stage": 15.203,
+    "pit": 11.833
   },
   "music.prism.halo.20261226": {
-    "pulse": 18.351,
-    "held": 26.675
+    "pulse": 16.351,
+    "held": 24.634
   },
   "music.lumegrove.kotone.20261213.e6b802": {
-    "grove": 17.638,
-    "moss": 21.434,
-    "fog": 17.592,
-    "cedar": 17.823,
-    "classic": 17.322,
-    "insert": 17.258
+    "grove": 15.433,
+    "moss": 19.124,
+    "fog": 15.592,
+    "cedar": 15.813,
+    "classic": 15.32,
+    "insert": 15.242
   },
   "org.kotone.study.steinway.d274.resonance.202612": {
-    "studio": 18.746,
-    "0": 18.702,
-    "pianist": 16.805
+    "studio": 15.614,
+    "0": 15.368,
+    "pianist": 13.69
   },
   "dev.luna5ama.piano": {
-    "0": 13.154,
-    "1": 12.968,
-    "2": 13.22,
-    "3": 13.022,
-    "classic": 14.053
+    "0": 10.056,
+    "1": 9.919,
+    "2": 9.848,
+    "3": 10.392,
+    "classic": 11.534
   },
   "dev.luna5ama.piano.demo": {
-    "0": 18.612,
-    "1": 19.866,
-    "2": 17.086
+    "0": 16.566,
+    "1": 17.833,
+    "2": 15.05
   },
   "music.lumereed.kotone.20261213.a71c5b": {
-    "lantern": 19.39,
-    "hush": 19.146,
-    "tide": 15.65,
-    "pebble": 20.063,
-    "classic": 17.765,
-    "insert": 19.61
+    "lantern": 17.361,
+    "hush": 17.134,
+    "tide": 13.65,
+    "pebble": 17.923,
+    "classic": 15.76,
+    "insert": 17.572
   },
   "dev.luna5ama.frisbee": {
-    "0": 17.824,
-    "1": 17.484,
-    "2": 19.575,
-    "3": 22.002,
-    "4": 18.889,
-    "5": 17.824,
-    "6": 17.599
+    "0": 15.674,
+    "1": 15.457,
+    "2": 16.104,
+    "3": 19.803,
+    "4": 16.804,
+    "5": 15.674,
+    "6": 15.507
   },
   "org.example.kotone.wire": {
-    "wood": 22.254,
-    "wire": 23.441
+    "wood": 18.777,
+    "wire": 19.642
   },
   "org.kotone.violin.arco.luce.v1": {
-    "arco": 14.521,
-    "cantabile": 14.128,
-    "silk": 15.097,
-    "classic": 14.306,
-    "insert": 14.698
+    "arco": 12.521,
+    "cantabile": 12.128,
+    "silk": 13.097,
+    "classic": 12.306,
+    "insert": 12.698
   },
   "music.aeria.vocal-pad.20261225": {
-    "veil": 16.047,
-    "inhale": 17.589,
-    "halo": 17.786,
-    "still": 16.948,
-    "close": 17.33
+    "veil": 14.046,
+    "inhale": 15.553,
+    "halo": 15.785,
+    "still": 14.948,
+    "close": 15.33
   },
   "music.holler.vocal-call.20261225": {
-    "call": 22.728,
-    "close": 23.458,
-    "short": 24.572,
-    "round": 23.003,
-    "choir": 23.639,
-    "straight": 14.519,
-    "reply": 22.356
+    "call": 20.7,
+    "close": 21.449,
+    "short": 21.967,
+    "round": 20.953,
+    "choir": 21.622,
+    "straight": 12.519,
+    "reply": 20.341
   },
   "music.aurora.drop-leads.20261226.plucks": {
     "dew": 23.732,
@@ -142,18 +142,18 @@
     "velvet": 25.018
   },
   "music.aurora.drop-leads.20261226": {
-    "hanging-on": 7.2,
-    "remember": 10.344,
-    "pushed-down": 10.272,
-    "ignite": 11.398,
-    "limitless": 8.126,
-    "alive": 8.853,
-    "candyland": 11.95,
-    "calling": 12.098,
-    "melomania": 9.23,
-    "puzzle": 12.884,
-    "synergy": 9.784,
-    "calling-vowel": 6.678,
-    "synergy-lift": 1.978
+    "hanging-on": 5.196,
+    "remember": 8.344,
+    "pushed-down": 8.272,
+    "ignite": 9.398,
+    "limitless": 6.126,
+    "alive": 6.846,
+    "candyland": 9.95,
+    "calling": 10.098,
+    "melomania": 7.21,
+    "puzzle": 10.884,
+    "synergy": 7.784,
+    "calling-vowel": 4.678,
+    "synergy-lift": -0.022
   }
 }

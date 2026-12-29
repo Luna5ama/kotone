@@ -282,8 +282,8 @@ export function put(key, value) {
 }
 
 const savedSettings = get("settings", {});
-// Older builds saved 44% even when the visitor never touched the fader.
-if (savedSettings.volume === 0.44 && !savedSettings.volumeSet) delete savedSettings.volume;
+// Older builds saved their default even when the visitor never touched the fader.
+if (!savedSettings.volumeSet && [0.4, 0.44, 0.78].includes(savedSettings.volume)) delete savedSettings.volume;
 
 export const prefs = {
   language: "en",

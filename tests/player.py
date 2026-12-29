@@ -151,7 +151,7 @@ def exercise(page, url):
     page.wait_for_selector("#play:enabled")
     assert page.inner_text("#title") == "La Campanella · Short"
     assert page.inner_text("#total") == "1:47"
-    assert page.input_value("#volume") == "0.78"
+    assert page.input_value("#volume") == "1"
     assert page.is_visible("#credit")
     assert page.inner_text("#instrumentName") == "F308"
     assert page.locator("#space").get_attribute("data-quality") in {
@@ -178,7 +178,7 @@ def exercise(page, url):
     page.mouse.move(640, 555)
     page.mouse.down()
     page.wait_for_function("window.signal && window.signal()>0.00001")
-    assert abs(page.evaluate("masterGain.value") - 0.78) < 1e-5
+    assert abs(page.evaluate("masterGain.value") - 1) < 1e-5
     page.mouse.up()
     page.click("#play")
     page.wait_for_function("window.signal && window.signal()>0.00001")
@@ -202,7 +202,8 @@ def exercise(page, url):
     page.mouse.move(641, 400)
     assert not page.evaluate("document.body.classList.contains('idle')")
     page.click("#instrumentButton")
-    assert page.locator(".dial").count() == 16
+    grand = read_bank(WEB / "F308 Model.kotone")
+    assert page.locator(".dial").count() == sum(not c.get("retired") for c in grand["controls"])
     page.select_option("#preset", label="Felt")
     page.wait_for_function("document.querySelector('#presetName').textContent==='Felt'")
     page.locator(".knob input").first.fill("1.1")
@@ -215,9 +216,11 @@ def exercise(page, url):
     )
     page.wait_for_function("signal()>0.00001")
     assert page.locator(".dial").count() == 3
-    page.set_input_files("#pack", ROOT / "build/dist/Piano.kotone")
+    piano = ROOT / "build/dist/Piano.kotone"
+    imported = read_bank(piano)["name"].split("  ")[-1]
+    page.set_input_files("#pack", piano)
     page.wait_for_function(
-        "document.querySelector('#instrumentName').textContent==='Piano'"
+        "name => document.querySelector('#instrumentName').textContent === name", arg=imported
     )
     assert page.locator(".dial").count() == 7
     page.set_input_files(
@@ -226,7 +229,7 @@ def exercise(page, url):
     page.wait_for_function(
         "document.querySelector('#message').textContent.includes('Unsupported')"
     )
-    assert page.inner_text("#instrumentName") == "Piano"
+    assert page.inner_text("#instrumentName") == imported
     page.click("#close")
     page.click("#mute")
     page.wait_for_function("signal()<1e-6")
@@ -414,8 +417,11 @@ def check_blocked(pw, channel, url):
         for touch in (False, True):
             page = browser.new_page(viewport={"width": 1280, "height": 800}, has_touch=touch)
             page.set_default_timeout(12000)
+            if touch:
+                page.add_init_script("localStorage['kotone:settings'] = JSON.stringify({volume: 0.4})")
             page.goto(url + "#song=elise&t=12")
             page.wait_for_selector("#startHint")
+            assert page.input_value("#volume") == "1"
             page.wait_for_timeout(800)
             assert page.inner_text("#elapsed") == "0:12"
             assert not page.evaluate(playing)

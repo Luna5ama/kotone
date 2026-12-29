@@ -11,5 +11,6 @@ def apply_levels(bank):
     for preset in bank["presets"]:
         if preset["id"] in levels:
             preset["outputGainDb"] = levels[preset["id"]]
-            preset.setdefault("rack", {})["protect"] = True
+        if "rack" in preset:
+            preset["rack"].pop("protect", None)
     return bank

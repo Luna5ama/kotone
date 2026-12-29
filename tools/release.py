@@ -170,6 +170,8 @@ def reuse_banks(entries, archive, folder):
             target.write_bytes(z.read(matches[0]))
             if check_bank(target)[0] != key:
                 raise ValueError(f"Wrong instrument ID for {name} in {archive}")
+            if name == "Ricochet.kotone" and read_bank(target)["formatVersion"] == 1:
+                raise ValueError("Ricochet needs a format 2 release with Wasm or a local source build")
             result.append(target)
     return result
 

@@ -287,7 +287,7 @@ struct Config {
   std::array<Step, 64> steps{};
   std::array<int, Effects> order{Dirt, Chorus, Decimate, EQ, Delay, Reverb};
   bool decimateFirst = false;
-  bool enabled[Effects]{}, protect = false;
+  bool enabled[Effects]{};
   std::vector<Route> routes;
 
   template <class Controls>
@@ -338,7 +338,7 @@ struct Config {
         order[i] = Decimate;
       }
     }
-    protect = j.value("protect", false);
+    data.erase("protect"); // Ignore the retired output clipper in old snapshots.
     auto active = j.value("enabled", Json::object());
     for (int i = 0; i < Effects; ++i)
       enabled[i] = active.value(names[i], false);

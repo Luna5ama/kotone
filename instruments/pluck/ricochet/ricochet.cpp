@@ -1,3 +1,4 @@
+#include <math.h>
 // Include the author's original 1.1 source via -I.
 #include "Voice.h"
 

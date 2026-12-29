@@ -34,6 +34,11 @@ def verify(output):
         for n in instruments:
             assert package.read(n).startswith(b"PK")
             bank = read_bank(package.read(n))
+            if Path(n).stem in ("Edge", "Ricochet"):
+                assert bank["formatVersion"] == 2
+                for module in bank["modules"].values():
+                    assert module["wasm"].startswith(b"\0asm")
+                    assert module["bitcode"]["x86_64-pc-windows-msvc"].startswith(b"BC")
             assert catalog[Path(n).name] == {"name": bank["name"], "presets": len(bank["presets"])}
         assert "Kotone/Instruments/Plucks/Ricochet.kotone" in instruments
         assert "Kotone/Instruments/Leads/Edge.kotone" in instruments

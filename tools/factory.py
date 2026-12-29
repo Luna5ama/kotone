@@ -6,7 +6,7 @@ from pathlib import Path
 from bank import read_bank, write_bank
 from pack import pack, root
 
-# Baseline output settings for the original banks and the two native-only
+# Baseline output settings for the original banks and the two lead
 # instruments. The five revised defaults below are measured independently.
 # Glass, Piano and Wire have no output control and are trimmed in their DSP.
 LEVELS = {
@@ -62,7 +62,7 @@ F308_VARIANTS = {
     "1": {
         "felt": 0.78,
         "decay": 0.92,
-        "width": 0.90,
+        "width": 1.055,
         "release": 0.94,
         "trim": 5.35,
         "action": 0.84,
@@ -82,7 +82,7 @@ F308_VARIANTS = {
     "2": {
         "felt": 1.12,
         "decay": 1.08,
-        "width": 1.12,
+        "width": 1.27,
         "release": 1.04,
         "trim": 2.85,
         "action": 0.95,
@@ -100,7 +100,7 @@ F308_VARIANTS = {
     "3": {
         "felt": 1.095,
         "decay": 0.95,
-        "width": 0.825,
+        "width": 0.945,
         "release": 0.87,
         "trim": 4.05,
         "action": 0.76,
@@ -118,7 +118,7 @@ F308_VARIANTS = {
     "classic": {
         "felt": 0.985,
         "decay": 1.035,
-        "width": 0.965,
+        "width": 1.125,
         "release": 1.0,
         "trim": 2.9,
         "action": 0.91,
@@ -145,7 +145,7 @@ STUDIO = {
         "unison": 0.974,
         "board": 0.0,
         "pedal": 0,
-        "width": 1.025,
+        "width": 1.19,
         "release": 1.0,
         "touch": 1.0,
         "trim": 3.55,
@@ -320,8 +320,8 @@ def calibrate(data):
 def prepare(source, folder):
     data = read_bank(source)
     key = data.get("instrumentId")
-    version = 1 if key in LEGACY else 2
-    if key not in LEVELS or data.get("formatVersion") != version:
+    version = data.get("formatVersion")
+    if key not in LEVELS or not (version == 2 or (version == 1 and key in LEGACY)):
         raise ValueError(f"Unknown factory instrument: {source}")
     # These banks were voiced before the sends became preset racks. Running
     # voice() again would replace the Dry preset with a copy of the wet rack.

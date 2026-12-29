@@ -46,6 +46,33 @@ def catalog(folder):
     ]
 
 
+def extract_catalog(archive, dist):
+    # Share links use fixed indices. Require an explicit slot for new Wasm banks.
+    required = {name + ".kotone" for name, *_ in CORE + EXTRAS}
+    seen = set()
+    for entry in archive.infolist():
+        path = entry.filename
+        if not path.startswith("Kotone/Instruments/") or not path.endswith(".kotone"):
+            continue
+        filename = Path(path).name
+        if filename in seen:
+            raise ValueError(f"Duplicate instrument: {filename}")
+        seen.add(filename)
+        raw = archive.read(entry)
+        if filename in required:
+            (dist / filename).write_bytes(raw)
+            continue
+        bank = read_bank(raw)
+        # Keep the two leads available for local import only, even in format 2.
+        key = bank["instrumentId"]
+        if (bank["formatVersion"] == 1 or key.startswith("music.aurora.parts.")
+                or key in {"dev.luna5ama.frontline", "dev.luna5ama.frisbee"}):
+            continue
+        raise ValueError(f"Add {filename} to EXTRAS or explicitly exclude it")
+    if missing := required - seen:
+        raise ValueError(f"Missing web instruments: {sorted(missing)}")
+
+
 def export(source, folder):
     data = read_bank(source)
     if data.get("formatVersion") != 2:
@@ -99,11 +126,7 @@ if __name__ == "__main__":
             # Never copy host files or native-only instruments to the site.
             dist = Path(tmp)
             with ZipFile(args.release) as archive:
-                banks = {Path(n).name: n for n in archive.namelist()
-                         if n.startswith("Kotone/Instruments/") and n.endswith(".kotone")}
-                for name, *_ in CORE + EXTRAS:
-                    filename = name + ".kotone"
-                    (dist / filename).write_bytes(archive.read(banks[filename]))
+                extract_catalog(archive, dist)
         if args.player:
             defaults = catalog(dist)
             args.instruments = [

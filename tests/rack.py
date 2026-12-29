@@ -24,7 +24,7 @@ p = load_plugin(vst)
 original = p.preset_data
 base = read_state(original[52:-48])
 base.pop("rack", None)
-# Isolate the rack from the factory output trim and nonlinear safety curve.
+# Isolate the rack from the factory output trim.
 base["pack"]["presets"][base["preset"]]["outputGainDb"] = 0
 base["values"][2] = 1  # a sustained Glass tone
 fm = "@" + base["slots"][1]
@@ -44,7 +44,8 @@ def load(rack, base=base):
     )
     saved = read_state(p.preset_data[52:-48])
     preset = base["pack"]["presets"][base["preset"]]
-    assert saved["rack"] == (preset.get("rack", {}) if rack is None else rack)
+    expected = preset.get("rack", {}) if rack is None else rack
+    assert saved["rack"] == {k: v for k, v in expected.items() if k != "protect"}
     assert saved["pack"]["instrumentId"] == base["pack"]["instrumentId"]
 
 
@@ -81,6 +82,15 @@ def frequency(x, start):
 
 
 dry = play({})
+# Old snapshots must not re-enable the former clipper. Both the dry fast path
+# and an active rack must pass the same floating-point peaks above full scale.
+preset = base["pack"]["presets"][base["preset"]]
+preset["outputGainDb"] = 24
+for rack in ({}, {"protect": True, "enabled": {"eq": True}}):
+    load(rack)
+    loud = p(notes((0, 57, 106), (0.72, 57, 0)), duration=1.5, sample_rate=SR, buffer_size=256)
+    assert abs(loud).max() > 1 and np.allclose(loud, dry * 10 ** (24 / 20), atol=2e-6)
+preset["outputGainDb"] = 0
 assert np.array_equal(dry, play({"enabled": {"delay": False}}))
 flat = {"enabled": {"eq": True}}
 assert np.array_equal(dry, play(flat))
