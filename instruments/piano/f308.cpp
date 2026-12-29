@@ -709,27 +709,6 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
         g.prompt[lane] += (1 - g.prompt[lane]) * edgeLoss;
         amp *= 1 - .20f * edgeLoss;
       }
-      // Bring the pitched strike forward with the rim. Scale the remaining
-      // prompt response so the upper-mode restraint still applies. The
-      // existing 55 ms envelope leaves the sustained string unchanged.
-      float presence = clamp((f - 490.f) / 1190.f, 0, 1);
-      float taper = clamp((4900.f - f) / 2050.f, 0, 1);
-      float tap = (.055f + .32f * presence) * taper *
-                  (.61f + .55f * vel) * (1 - .38f * soft);
-      g.prompt[lane] -= (1 - g.prompt[lane]) * tap;
-      // Let the fundamental and low orders bloom behind the hammer.
-      // Compensate the prompt path to preserve the initial contact.
-      float fill = (.30f - .10f * wound) * clamp((690.f - f) / 295.f, 0, 1) +
-                   (.35f - .27f * wound) * clamp((246.f - f) / 106.f, 0, 1);
-      if (m.order > 1) {
-        float q = f / 840.f - 840.f / f;
-        fill += .19f * clamp((82.f - key) / 12.f, 0, 1) / (1 + q * q);
-        fill += .48f * clamp((key - 68.f) / 13.f, 0, 1) *
-                clamp((101.f - key) / 8.f, 0, 1) *
-                clamp((6500.f - f) / 1800.f, 0, 1);
-      }
-      amp *= expf(fill);
-      g.prompt[lane] = 1 - (1 - g.prompt[lane]) * expf(-.84f * fill);
       // Finite damper width preferentially absorbs higher derivatives of
       // string displacement. Use the order as well as the acoustic frequency.
       float n = float(m.order - 1);
@@ -916,18 +895,11 @@ static bool closeDamper(Voice &v, Action &action, int start, int frames,
     float absorb = a + (b - a) * clamp((elapsed - .080f) / .168f, 0, 1) +
                    (c - b) * clamp((elapsed - .37f) / .31f, 0, 1) +
                    .325f * clamp(elapsed * 9, 0, 1);
-    float seating = .91f + .41f * clamp((v.key - 28) / 28.f, 0, 1);
+    // Each key already has a fitted contact curve. Only scale its coverage
+    // where the last dampers give way to the open treble strings.
     work[i] = rate * absorb * v.damper;
-    if (Direct) {
-      float bass = clamp((55.f - v.key) / 14.f, 0, 1);
-      // A soft first touch gives way to firm seating. Let the wound
-      // courses carry longer, but clear the tenor before the room tail.
-      float closure = 1 - (.56f + .13f * bass) *
-                              clamp((.26f - elapsed) / .16f, 0, 1);
-      closure += .13f * (1 - bass) * clamp((elapsed - .20f) / .08f, 0, 1) *
-                 clamp((.49f - elapsed) / .09f, 0, 1);
-      work[i] *= seating * damped * closure;
-    }
+    if (Direct)
+      work[i] *= damped;
   }
   return true;
 }

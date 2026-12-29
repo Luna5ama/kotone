@@ -58,7 +58,7 @@ struct Voice {
   float feltLoad, feltStep;
   float prompt, promptLoss, toLate;
   int promptEnd;
-  float registerDrive, registerTilt, sustain, sustainWeight;
+  float registerDrive, registerTilt;
   int frontEnd;
   int shockLength;
   Group groups[Groups];
@@ -896,13 +896,6 @@ static void strike(Piano &s, int key, float hz, float vel, float rate,
       reference * (.77f + .38f * vel) *
       (1.13f + .48f * bass - .91f * clamp((key - 62.f) / 22.f, 0, 1));
   v.registerTilt = OpenStrings::location(key);
-  // A fraction of the radiated energy is shared with slower coupled
-  // modes when the dampers lift. They radiate most effectively around C4.
-  // Track the ratio of delayed to prompt sound; the original poles decay
-  // underneath both terms, even with a pedal held indefinitely.
-  v.sustainWeight = .64f * clamp((key - 36.f) / 21.f, 0, 1) *
-                    clamp((86.f - key) / 15.f, 0, 1);
-  v.sustain = 0;
   v.trebleDrive =
       Treble::input(key, reference * voiceAmount * p[17], v.secondaryDrive);
   if (key >= 66 && voiceAmount * p[17] > 0.f) {
@@ -1510,12 +1503,6 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
                                     clamp((87.f - v.key) / 12.f, 0, 1);
       float loss = firstLoss + closed * (v.railLoss - firstLoss);
       float rail = 1 - v.feltAmount * (1 - loss);
-      // Ease the first part of closure only. The final seated loss is
-      // unchanged, so repeated chords still clear between phrases.
-      // Count fractional contact too, including just above the pedal edge.
-      float contactTime = v.contactAge / sr;
-      rail *= 1 - .56f * v.definition *
-                      clamp((.25f - contactTime) / .14f, 0, 1);
       absorption[i] = strength * effective;
       attenuation[i] = 1 - absorption[i] * rail;
       if (v.seatDepth > 0.f && v.cushionLeft > 1.e-7f) {
@@ -1647,12 +1634,6 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
     m.x = alive ? x : Modes(0);
     m.y = alive ? y : Modes(0);
   }
-  // A new pedal stroke cannot re-open a fully settled old voice.
-  // New vibrations reach that key through the shared bridge instead.
-  const float exchange =
-      v.seated ? 0.f
-               : v.sustainWeight * pedal * fminf(1.55f, p[29] * p[13] / .36f);
-  const float flow = (.64f + (1.f - pedal) * 14.f) / sr;
   for (int i = start; i < frames; i++) {
     if (v.gain < .000008f || v.age >= v.groups[0].expires) {
       v.count = 0;
@@ -1675,12 +1656,6 @@ static void render(Voice &v, StringGroup *strings, Bridge &bridge,
     if (v.rimLevel != 1.f || v.rimRise != 0.f) {
       gain *= v.rimLevel - v.rimRise;
       v.rimRise = fabsf(v.rimRise) > 1.e-12f ? v.rimRise * v.rimStep : 0;
-    }
-    if (v.sustain > 0 || exchange > 0) {
-      v.sustain += flow * (exchange - v.sustain);
-      if (v.sustain < 1.e-12f)
-        v.sustain = 0;
-      gain *= 1 + v.sustain;
     }
     if (v.age < v.contacts) {
       caseMotion.source[i] += v.cabinetDrive * v.force[v.age];
