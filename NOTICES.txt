@@ -6,14 +6,26 @@ https://bitklavier.com/the-bitklavier-grand/
 https://archive.org/details/bitKlavierGrand_StageLidORTF_48k24b
 https://archive.org/details/bitKlavierGrand_HarpOmni_48k24b
 https://archive.org/details/bitKlavierGrand_PianoBar_48k24b
+https://archive.org/details/bitKlavierGrand_Binaural_48k24b
+https://archive.org/details/bitKlavierGrand_LipCardioid_48k24b
+https://archive.org/details/bitKlavierGrand_StageLidOmni_48k24b
+https://archive.org/details/bitKlavierGrand_HouseORTF_48k24b
 Recording by Andrés Villalta, piano by Matt Wang, produced by Dan Trueman.
 Editing and noise reduction by Jeff Gordon, Katie Chou, Christien Ayers,
 Matt Wang and Dan Trueman. Supported by the Princeton University Department
 of Music and the Council for the Humanities.
 Recording license CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
 The model uses windowed spectral analysis, fitted partials and decays,
-interpolated response parameters and adjusted output levels. The package
-contains synthesis parameters only. No recorded audio is distributed.
+interpolated response parameters, stereo radiation estimated from the
+binaural recording, transverse sum frequencies and adjusted output levels.
+Prompt and late bridge pressure, sympathetic coupling and distributed damper
+loss are approximations. External single-note comparisons include the University
+of Iowa Musical Instrument Samples (Steinway B, Evan Mazunik) and the piano
+pedal studies of Heidi-Maria Lehtonen and coauthors at TKK.
+https://theremin.music.uiowa.edu/MISpiano.html
+https://research.spa.aalto.fi/publications/papers/jasael-part-pedaling/
+https://research.spa.aalto.fi/publications/papers/jasa-piano-pedal/
+The package contains synthesis parameters only. No recorded audio is distributed.
 
 Luce II · Arco Violin
 Reference performances for the bridge response and bow transitions

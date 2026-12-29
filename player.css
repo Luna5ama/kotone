@@ -162,7 +162,7 @@ h2 { font-size: 17px; letter-spacing: -.02em; margin: 0; font-weight: 600; }
 .dial:before { content: ""; position: absolute; inset: 3px; border-radius: 50%; border: 3px solid #10131d;
   background: linear-gradient(#39445c,#191e2d); box-shadow: inset 0 1px #75829b80; }
 .dial:after { content: ""; position: absolute; inset: 9px 26px 34px; background: white; border-radius: 2px; transform-origin: 50% 18px; transform: rotate(calc(var(--angle) - 135deg)); }
-.knob input { min-width: 0; width: 100%; text-align: center; color: var(--accent); padding: 2px; background: transparent; border-color: transparent; font: 12px Consolas, monospace; appearance: textfield; }
+.knob input, .knob select { min-width: 0; width: 100%; text-align: center; color: var(--accent); padding: 2px; background: transparent; border-color: transparent; font: 12px Consolas, monospace; appearance: textfield; }
 .knob input:hover { border-color: var(--line); }
 .knob input::-webkit-inner-spin-button { appearance: none; }
 #typing { display: flex; margin-top: 15px; height: 86px; }

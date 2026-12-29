@@ -20,6 +20,87 @@ function inRange(value, min, max) {
   return Number.isFinite(value) && value >= min && value <= max;
 }
 
+// Keep the browser SDK standalone. Read the ZIP32 directory once, then
+// inflate only the manifest and the Wasm selected by the caller.
+const archives = new WeakMap();
+const crcTable = Uint32Array.from({ length: 256 }, (_, n) => {
+  for (let i = 0; i < 8; i++) n = (n >>> 1) ^ ((n & 1) ? 0xedb88320 : 0);
+  return n;
+});
+
+export async function readInstrument(source) {
+  if (typeof source === "string") return JSON.parse(source);
+  if (!(source instanceof ArrayBuffer || source instanceof Uint8Array)) return source;
+  const bytes = source instanceof Uint8Array ? source : new Uint8Array(source);
+  const text = new TextDecoder("utf-8", { fatal: true });
+  if (bytes[0] !== 80 || bytes[1] !== 75) return JSON.parse(text.decode(bytes));
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  const u16 = i => view.getUint16(i, true);
+  const u32 = i => view.getUint32(i, true);
+  const valid = ok => check(ok, "Invalid Kotone ZIP");
+  const limit = 64 * 1024 * 1024;
+  valid(bytes.length <= limit);
+  let end = bytes.length - 22;
+  const first = Math.max(0, end - 65535);
+  while (end >= first && (u32(end) !== 0x06054b50 || end + 22 + u16(end + 20) !== bytes.length)) end--;
+  valid(end >= first && u32(end + 4) === 0);
+  const count = u16(end + 10);
+  let pos = u32(end + 16), total = 0;
+  valid(count <= 4096 && pos + u32(end + 12) === end);
+  const entries = new Map();
+  for (let i = 0; i < count; i++) {
+    valid(pos + 46 <= end && u32(pos) === 0x02014b50 && !(u16(pos + 8) & 1));
+    const method = u16(pos + 10), crc = u32(pos + 16);
+    const length = u32(pos + 20), size = u32(pos + 24), offset = u32(pos + 42);
+    const name = text.decode(bytes.subarray(pos + 46, pos + 46 + u16(pos + 28)));
+    pos += 46 + u16(pos + 28) + u16(pos + 30) + u16(pos + 32);
+    total += size;
+    valid(total <= limit && !entries.has(name) && (method === 0 || method === 8));
+    entries.set(name, async () => {
+      valid(u32(offset) === 0x04034b50 && u16(offset + 8) === method);
+      const start = offset + 30 + u16(offset + 26) + u16(offset + 28);
+      valid(start + length <= u32(end + 16));
+      const compressed = bytes.subarray(start, start + length);
+      let out = compressed;
+      if (method === 8) {
+        out = new Uint8Array(size);
+        const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+        const reader = stream.getReader();
+        let used = 0;
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (used + value.length > size) {
+            await reader.cancel();
+            throw new Error("Oversized Kotone entry");
+          }
+          out.set(value, used);
+          used += value.length;
+        }
+        valid(used === size);
+      }
+      valid(out.length === size);
+      let sum = -1;
+      for (const b of out) sum = crcTable[(sum ^ b) & 255] ^ (sum >>> 8);
+      valid((~sum >>> 0) === crc);
+      return out;
+    });
+  }
+  valid(pos === end && entries.has("manifest.json"));
+  const pack = JSON.parse(text.decode(await entries.get("manifest.json")()));
+  valid(pack.containerVersion === 1);
+  archives.set(pack, entries);
+  return pack;
+}
+
+export async function wasmBytes(pack, id) {
+  const ref = pack.modules[id].wasm;
+  const entries = archives.get(pack);
+  if (!entries) return decode(ref);
+  check(ref.startsWith("modules/") && entries.has(ref), "Missing Wasm for " + id);
+  return entries.get(ref)();
+}
+
 function decode(hex) {
   check(typeof hex === "string" && hex.startsWith("0061736d01000000") &&
     hex.length % 2 === 0 && !/[^0-9a-f]/i.test(hex), "Invalid Kotone Wasm payload");
@@ -32,7 +113,7 @@ function decode(hex) {
 
 // A loaded preset owns one Wasm instance. The caller owns the audio graph.
 export async function loadInstrument(context, source, presetId) {
-  const pack = typeof source === "string" ? JSON.parse(source) : source;
+  const pack = await readInstrument(source);
   check(pack?.formatVersion === 2 && pack.dsp?.abiVersion === 1, "Unsupported Kotone package");
   const { controls, presets, structures, modules } = pack;
   check(Array.isArray(controls) && controls.length <= 128 && Array.isArray(presets) &&
@@ -49,10 +130,10 @@ export async function loadInstrument(context, source, presetId) {
       Number.isFinite(max) && min < max && (curve !== "log" || min > 0) &&
       inRange(preset.values?.[id], min, max), "Invalid control " + id);
     indices.set(id, i);
-    return preset.values[id];
+    return controls[i].retired ? 0 : preset.values[id];
   });
 
-  const module = await WebAssembly.compile(decode(modules[preset.structure].wasm));
+  const module = await WebAssembly.compile(await wasmBytes(pack, preset.structure));
   const exports = WebAssembly.Module.exports(module);
   check(WebAssembly.Module.imports(module).length === 0 &&
     exports.some(e => e.kind === "function" && e.name === "kotone_v1") &&
@@ -95,7 +176,7 @@ export async function loadInstrument(context, source, presetId) {
   }
 
   return {
-    node, name: pack.name, controls, presets, preset,
+    node, name: pack.name, controls: controls.filter(c => !c.retired), presets, preset,
     note(key, velocity, when, live = false) {
       check(Number.isInteger(key) && inRange(key, 0, 127) && inRange(velocity, 0, 1),
         "Invalid note");
@@ -103,7 +184,8 @@ export async function loadInstrument(context, source, presetId) {
     },
     control(id, value, when) {
       const index = indices.get(id);
-      check(index !== undefined && inRange(value, controls[index].min, controls[index].max),
+      check(index !== undefined && !controls[index].retired &&
+        inRange(value, controls[index].min, controls[index].max),
         "Invalid control " + id);
       send(when, -1, value, index);
     },
