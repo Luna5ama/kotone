@@ -1,5 +1,5 @@
 import { clamp, isBlack, at, controller, controlPoint } from "./midi.js";
-import { $, active, click, all } from "./ui.js";
+import { $, active, click, all, prefs } from "./ui.js";
 
 const left = 51,
   top = 29;
@@ -248,6 +248,7 @@ export class Roll {
     g.beginPath();
     g.rect(left, top, w - left, cut - top);
     g.clip();
+    const trackColors = this.app.audio.score?.trackColors;
     for (const n of this.song.notes) {
       if (n.end < origin || n.tick > end) continue;
       const x = this.x(n.tick),
@@ -258,9 +259,7 @@ export class Roll {
         ? "#ffd499"
         : n.tick <= tick && n.end > tick
           ? "#f1f8ff"
-          : n.track % 2
-            ? "#9cbcff"
-            : "#77d8c1";
+          : (trackColors?.get(n.track) ?? prefs.color);
       g.fillStyle = color;
       g.beginPath();
       g.roundRect(x, y + 0.5, width, row - 1.5, Math.min(2, width / 2));

@@ -8,7 +8,7 @@ export function noise(i) {
   return v - Math.floor(v);
 }
 
-export function emitSparks(lights, level, x, y, z, age, sinceRelease, velocity, seed) {
+export function emitSparks(lights, level, x, y, z, age, sinceRelease, velocity, seed, color = null) {
   const rate = [50, 105, 185, 260][level];
   const first = Math.max(0, Math.ceil((age - sparkLifetime) * rate));
   // Birth times are strictly before note-off, including exact interval boundaries.
@@ -30,6 +30,6 @@ export function emitSparks(lights, level, x, y, z, age, sinceRelease, velocity, 
     const fade = Math.min(1, t * 13) * (1 - life * life) ** 2;
     const size = 0.085 + 0.13 * noise(s + 4) ** 2;
     const power = (0.44 + 0.67 * velocity) * (0.47 + 1.57 * noise(s + 5) ** 3) * fade;
-    lights.put(x + dx, y + dy, z + dz, size, power, 0.15 + 0.65 * noise(s + 6), true);
+    lights.put(x + dx, y + dy, z + dz, size, power, 0.15 + 0.65 * noise(s + 6), true, color);
   }
 }

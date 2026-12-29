@@ -135,11 +135,13 @@ export function glass(uniforms, dark, length) {
     defines: { DARK: dark ? 1 : 0 },
     vertexShader: `
       attribute float strike;
-      varying vec3 local, world, n;
+      attribute vec3 strikeColor;
+      varying vec3 local, world, n, glowColor;
       varying float heat;
       void main() {
         local = position;
         heat = strike;
+        glowColor = strikeColor;
         mat4 model = modelMatrix * instanceMatrix;
         world = (model*vec4(position,1.)).xyz;
         n = normalize(mat3(model)*normal);
@@ -148,7 +150,7 @@ export function glass(uniforms, dark, length) {
     fragmentShader: `
       uniform vec3 tint;
       uniform float halfLength, resonance;
-      varying vec3 local, world, n;
+      varying vec3 local, world, n, glowColor;
       varying float heat;
       void main() {
         vec3 N = normalize(n);
@@ -181,7 +183,7 @@ export function glass(uniforms, dark, length) {
           base += vec3(.43,.68,1.)*(.28*bevel+.13*band);
           float alpha = .28+.16*face;
         #endif
-        vec3 glow = mix(tint,vec3(.56,.78,1.),.10+.18*rim);
+        vec3 glow = mix(glowColor,vec3(.56,.78,1.),.10+.18*rim);
         vec3 col = base + glow*heat*(.76+.93*exp(-3.*pos)+.12*resonance);
         col += vec3(.42,.65,1.)*(.096*pow(fresnel,3.)+.095*rim*strip);
         col += tint*.018*pow(1.-pos,3.);
@@ -194,32 +196,41 @@ export function glass(uniforms, dark, length) {
 export function beams(uniforms) {
   return new T.ShaderMaterial({
     uniforms,
+    transparent: true,
+    depthWrite: true,
     vertexShader: `
-      varying vec3 n, local;
+      varying vec3 n, local, beamColor;
       varying float distanceZ, strength;
       uniform float head;
       attribute float strengthIn;
+      attribute vec3 colorIn;
       void main() {
         vec4 w=modelMatrix*instanceMatrix*vec4(position,1.);
         distanceZ=head-w.z;
         strength=strengthIn;
+        beamColor=colorIn;
         local=position;
         n=normalize(normal);
         gl_Position=projectionMatrix*viewMatrix*w;
       }`,
     fragmentShader: `
-      varying vec3 n, local;
+      varying vec3 n, local, beamColor;
       varying float distanceZ, strength;
       uniform vec3 tint;
       void main() {
         float d=abs(distanceZ);
-        float fade=(1.-smoothstep(42.,107.,d))*(.58+.42*exp(-d*.033));
-        vec3 color = mix(tint*tint*1.26,vec3(.37,.66,1.),.032+.29*abs(n.x)+.15*max(0.,-local.x));
+        float haze=smoothstep(34.,102.,d);
+        float fade=1.-haze;
+        float alpha=fade*fade*(3.-2.*fade);
+        if (alpha < .002) discard;
+        float body=.58+.42*exp(-d*.033);
+        vec3 color = mix(beamColor*beamColor*1.26,vec3(.37,.66,1.),.032+.29*abs(n.x)+.15*max(0.,-local.x));
         float core = 1.-smoothstep(.0,1.1,d);
-        vec3 col = color*(.46+.48*max(0.,n.y)+strength*.63);
-        col += core*vec3(.24,.41,.66)+tint*.15*(1.-smoothstep(.25,.44,abs(local.x)));
-        col = mix(vec3(.002,.003,.009),col,fade);
-        gl_FragColor=vec4(col,1.);
+        vec3 col = color*(.46+.48*max(0.,n.y)+strength*.63)*body;
+        col += core*vec3(.24,.41,.66)+beamColor*.15*(1.-smoothstep(.25,.44,abs(local.x)));
+        vec3 mist = mix(vec3(.04,.08,.18),tint,.22);
+        col = mix(col,mist,haze*.62);
+        gl_FragColor=vec4(col,alpha);
         ${output}
       }`,
   });
@@ -231,6 +242,7 @@ export function lights(uniforms, capacity) {
   for (const [name, size] of [
     ["position", 3],
     ["params", 4],
+    ["color", 3],
   ])
     geometry.setAttribute(
       name,
@@ -243,24 +255,25 @@ export function lights(uniforms, capacity) {
     depthWrite: false,
     vertexShader: `
       attribute vec4 params;
+      attribute vec3 color;
       uniform float pixels, pixelRatio;
-      varying vec3 v;
+      varying vec3 v, vColor;
       void main() {
         vec4 eye = modelViewMatrix * vec4(position,1.);
         gl_Position = projectionMatrix * eye;
         float diameter = params.x*pixels/max(1.,-eye.z);
         gl_PointSize = params.w > .5 ? clamp(diameter,2.6*pixelRatio,6.*pixelRatio) : clamp(diameter,1.,360.);
         v=params.yzw;
+        vColor=color;
       }`,
     fragmentShader: `
-      uniform vec3 tint;
-      varying vec3 v;
+      varying vec3 v, vColor;
       void main() {
         vec2 p=gl_PointCoord*2.-1.;
         float r2=dot(p,p);
         if(r2>1.) discard;
         float glow=v.z>.5 ? exp(-5.3*r2) : pow(max(0.,1.-sqrt(r2)),3.);
-        vec3 c=mix(tint,vec3(.85,.96,1.),v.y);
+        vec3 c=mix(vColor,vec3(.85,.96,1.),v.y);
         gl_FragColor=vec4(c*v.x*glow,1.);
         ${output}
       }`,
@@ -271,9 +284,11 @@ export function lights(uniforms, capacity) {
   let count = 0;
   return {
     mesh,
-    put(x, y, z, radius, power, white = 0, spark = false) {
+    put(x, y, z, radius, power, white = 0, spark = false, color = null) {
       if (count >= capacity || power <= 0.0001) return;
+      const c = color || uniforms.tint.value;
       geometry.attributes.position.setXYZ(count, x, y, z);
+      geometry.attributes.color.setXYZ(count, c.r, c.g, c.b);
       geometry.attributes.params.setXYZW(count++, radius, power, white, spark ? 1 : 0);
     },
     finish() {

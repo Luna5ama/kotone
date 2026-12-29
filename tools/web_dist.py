@@ -24,6 +24,19 @@ EXTRAS = [
     ("Luce-Violin", "Luce II", "Arco violin", "弓奏小提琴"),
     ("LumeReed", "Lume Reed", "Reed keys", "萤簧 · 混合键盘"),
     ("LumeGrove", "Lume Grove", "Bowed keys", "绒林 · 混合键盘"),
+    ("Aurora", "Aurora", "EDM leads", "极光 · 主奏"),
+    ("Prism", "Prism", "Lead synth", "棱光 · 主奏"),
+    ("Cirrus", "Cirrus", "Lead synth", "卷云 · 主奏"),
+    ("Flint", "Flint", "Lead synth", "燧火 · 主奏"),
+    ("Scatter", "Scatter", "Supersaw arp", "碎步 · 爬音"),
+    ("Alloy", "Alloy", "Bass synth", "合金 · 贝斯"),
+    ("Ebon", "Ebon", "Hammer bass", "沉键 · 贝斯"),
+    ("Flux", "Flux", "Bass synth", "涡流 · 贝斯"),
+    ("Trench", "Trench", "Sub bass", "深潜 · 低音"),
+    ("Halo", "Halo", "Chord pad", "星环 · 铺底"),
+    ("Tutti", "Tutti", "Orchestra hit", "齐奏 · 管弦"),
+    ("Aeria", "Aeria", "Vocal pad", "浮声 · 人声"),
+    ("Holler", "Holler", "Vocal call", "呼声 · 人声"),
 ]
 
 

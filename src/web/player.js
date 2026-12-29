@@ -120,6 +120,7 @@ function sync() {
 
 function settings() {
   stage?.configure(prefs);
+  roll?.refresh();
   put("settings", prefs);
   $("language").value = prefs.language;
   $("reduce").checked = prefs.reduce;
@@ -426,8 +427,9 @@ function drawOverview(score) {
   }
   const dx = width / score.duration;
   const dy = (height - 5) / Math.max(12, hi - lo);
-  ctx.fillStyle = "#aac5ff";
-  for (const { on, off, key, velocity } of score.notes) {
+  const trackColors = score.trackColors;
+  for (const { on, off, key, velocity, track } of score.notes) {
+    ctx.fillStyle = trackColors?.get(track) ?? "#aac5ff";
     ctx.globalAlpha = 0.36 + velocity / 205;
     const y = (height - 5) / 2 + ((hi + lo) / 2 - key) * dy;
     ctx.fillRect(on * dx, y, Math.max(3, (off - on) * dx), 5);

@@ -109,3 +109,14 @@ test("fresh MIDI has its own expression events and no library credit", () => {
 test("truncated MIDI does not replace the current project", () => {
   assert.throws(() => readMidi(new Uint8Array([77, 84, 104, 100, 0, 0, 0, 6]), {}));
 });
+
+test("multi-track MIDI assigns distinct colors to active note tracks while single-track stays unmapped", () => {
+  const single = blank();
+  single.notes.push({ key: 60, tick: 0, end: 480, track: 0, channel: 0, velocity: 100 });
+  assert.equal(timeline(single).trackColors, null);
+
+  const multi = load(library.find((item) => item.id === "mond_1"));
+  const colors = timeline(multi).trackColors;
+  assert.equal(colors.size, 3);
+  assert.equal(new Set(colors.values()).size, 3);
+});

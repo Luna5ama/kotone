@@ -22,19 +22,21 @@ const matrix = new T.Matrix4(),
   xAxis = new T.Vector3(1, 0, 0);
 const quality = ["low", "medium", "high", "ultra"];
 
-function batch(scene, geometry, material, count, attribute) {
+function batch(scene, geometry, material, count, attribute, colorAttribute) {
   const mesh = new T.InstancedMesh(geometry, material, count);
   geometry.setAttribute(attribute, new T.InstancedBufferAttribute(new Float32Array(count), 1));
+  if (colorAttribute)
+    geometry.setAttribute(colorAttribute, new T.InstancedBufferAttribute(new Float32Array(count * 3), 3));
   mesh.frustumCulled = false;
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
   scene.add(mesh);
   return mesh;
 }
 
-function commit(mesh, name) {
+function commit(mesh, ...names) {
   mesh.instanceMatrix.needsUpdate = true;
   mesh.boundingSphere = null; // Raycasts follow the moving keyboard, including after seeks.
-  mesh.geometry.attributes[name].needsUpdate = true;
+  for (const name of names) mesh.geometry.attributes[name].needsUpdate = true;
 }
 
 export class Stage {
@@ -45,6 +47,9 @@ export class Stage {
   samples = [];
   activity = new Float32Array(128);
   depression = new Float32Array(128);
+  keyColors = Array.from({ length: 128 }, () => new T.Color());
+  trackColorCache = new Map();
+  scoredRef = null;
   trails = [];
   live = new Map();
   settings = {};
@@ -79,14 +84,14 @@ export class Stage {
         4,
         dark ? 0.107 : 0.136,
       );
-      const mesh = batch(scene, geo, glass(u, dark, length), notes.length, "strike");
+      const mesh = batch(scene, geo, glass(u, dark, length), notes.length, "strike", "strikeColor");
       mesh.userData.length = length;
       mesh.userData.keys = notes;
       mesh.renderOrder = dark ? 3 : 2;
       return mesh;
     });
     const barGeometry = new RoundedBoxGeometry(0.83, 0.4, 1, 2, 0.13);
-    this.bars = batch(scene, barGeometry, beams(u), 2048, "strengthIn");
+    this.bars = batch(scene, barGeometry, beams(u), 2048, "strengthIn", "colorIn");
     this.glow = lights(u, 24576);
     scene.add(this.glow.mesh);
     const hdr = renderer.extensions.has("EXT_color_buffer_float");
@@ -262,12 +267,13 @@ export class Stage {
     }
   }
 
-  bar(x, y, z, length, dark, strength) {
+  bar(x, y, z, length, dark, strength, color = this.u.tint.value) {
     const bars = this.bars;
     if (bars.count === bars.instanceMatrix.count) return;
     pos.set(x, y, z - length * 0.5);
     scale.set(dark ? 0.72 : 1, 1, length);
     bars.setMatrixAt(bars.count, matrix.compose(pos, rot.identity(), scale));
+    bars.geometry.attributes.colorIn.setXYZ(bars.count, color.r, color.g, color.b);
     bars.geometry.attributes.strengthIn.setX(bars.count++, strength);
     const haze = 1 - T.MathUtils.smoothstep(Math.abs(z - this.u.head.value), 13, 81);
     this.glow.put(
@@ -276,16 +282,22 @@ export class Stage {
       z - Math.min(2.4, length * 0.5),
       3.3 + Math.min(length, 6),
       (0.046 + strength * 0.083) * haze,
+      0,
+      false,
+      color,
     );
     const influence = Math.max(0, 1 - Math.abs(this.u.head.value - z) / 10);
-    if (influence > 0) this.glow.put(x, y + 0.72, this.u.head.value + 0.5, 8, 0.07 * influence);
+    if (influence > 0) this.glow.put(x, y + 0.72, this.u.head.value + 0.5, 8, 0.07 * influence, 0, false, color);
   }
 
-  impact(key, age, since, v, seed, pedal) {
+  impact(key, age, since, v, seed, pedal, color = this.u.tint.value) {
     const release = Math.max(0, since);
     const attack = T.MathUtils.smoothstep(age, 0, 0.085);
     const power = (0.33 + 0.62 * v) * attack * Math.exp(-release * (pedal > 0.4 ? 4.2 : 6.3));
-    this.activity[key] = Math.max(this.activity[key], power);
+    if (power >= this.activity[key]) {
+      this.activity[key] = power;
+      this.keyColors[key].copy(color);
+    }
     this.depression[key] = Math.max(
       this.depression[key],
       T.MathUtils.smoothstep(age, 0, 0.032) * Math.exp(-release * 21),
@@ -301,6 +313,7 @@ export class Stage {
         since,
         v,
         seed,
+        color,
       );
     }
   }
@@ -311,12 +324,13 @@ export class Stage {
     if (power < 0.012) return;
     const x = X[key],
       y = dark ? 0.8 : 0.23,
-      z = this.u.head.value;
-    this.glow.put(x, y + 0.2, z + 0.3, 5.8, power * 0.49);
-    this.glow.put(x, y + 0.1, z + length * 0.48, 4, power * 0.35);
-    this.glow.put(x, y + 0.1, z + length, 9, power * 0.11);
-    this.glow.put(x, y + 0.14, z + 0.18, 1.64, power * 0.91, 0.34);
-    this.glow.put(x, y + 0.34, z - 0.6, 12, power * 0.069);
+      z = this.u.head.value,
+      color = this.keyColors[key];
+    this.glow.put(x, y + 0.2, z + 0.3, 5.8, power * 0.49, 0, false, color);
+    this.glow.put(x, y + 0.1, z + length * 0.48, 4, power * 0.35, 0, false, color);
+    this.glow.put(x, y + 0.1, z + length, 9, power * 0.11, 0, false, color);
+    this.glow.put(x, y + 0.14, z + 0.18, 1.64, power * 0.91, 0.34, false, color);
+    this.glow.put(x, y + 0.34, z - 0.6, 12, power * 0.069, 0, false, color);
   }
 
   intro = 0;
@@ -342,23 +356,32 @@ export class Stage {
     this.u.resonance.value = reduced
       ? 0
       : T.MathUtils.damp(this.u.resonance.value, response, 4.2, Math.max(0, elapsed));
+    if (this.scoredRef !== audio.score) {
+      this.scoredRef = audio.score;
+      this.trackColorCache.clear();
+      if (audio.score.trackColors) {
+        for (const [track, hex] of audio.score.trackColors) this.trackColorCache.set(track, new T.Color(hex));
+      }
+    }
     this.depression.fill(0);
     this.activity.fill(0);
+    for (let k = 0; k < 128; k++) this.keyColors[k].copy(this.u.tint.value);
     this.bars.count = 0;
     let focus = 0,
       weight = 0,
       upcoming = 0;
     const pedal = audio.pedal;
     for (let i = 0; i < notes.length; ++i) {
-      const { on, off, key, velocity } = notes[i];
+      const { on, off, key, velocity, track } = notes[i];
       if (this.liveView || on > time + 9.65) break;
       if (off < effectTime - 1.35 || X[key] === undefined) continue;
       const v = velocity / 127,
         x = X[key],
-        dark = isBlack(key);
+        dark = isBlack(key),
+        color = this.trackColorCache.get(track) ?? this.u.tint.value;
       if (off > time) {
         const z = Math.min(head, -on * rate);
-        this.bar(x, dark ? 0.77 : 0.23, z, Math.max(0.21, z + off * rate), dark, v);
+        this.bar(x, dark ? 0.77 : 0.23, z, Math.max(0.21, z + off * rate), dark, v, color);
         if (on < time + 2.6) {
           upcoming += 1 - Math.max(0, on - time) / 2.6;
           const factor = Math.exp(-Math.abs(on - time));
@@ -366,7 +389,7 @@ export class Stage {
           weight += factor;
         }
       }
-      if (time >= on) this.impact(key, effectTime - on, effectTime - off, v, i, pedal);
+      if (time >= on) this.impact(key, effectTime - on, effectTime - off, v, i, pedal, color);
     }
     if (weight) this.focus = T.MathUtils.damp(this.focus || 0, focus / weight, 0.9, Math.min(elapsed, 0.1));
     this.trails = this.trails.filter((n) => n.off > now - 7);
@@ -384,9 +407,10 @@ export class Stage {
         velocity,
       );
     }
-    commit(this.bars, "strengthIn");
+    commit(this.bars, "strengthIn", "colorIn");
     scale.set(1, 1, 1);
     for (const mesh of this.rows) {
+      const colors = mesh.geometry.attributes.strikeColor;
       mesh.userData.keys.forEach((m, i) => {
         const dark = isBlack(m),
           length = mesh.userData.length;
@@ -397,8 +421,10 @@ export class Stage {
         mesh.setMatrixAt(i, matrix.compose(pos, rot, scale));
         const neighbor = Math.max(this.activity[m - 1], this.activity[m + 1]);
         mesh.geometry.attributes.strike.setX(i, this.activity[m] + neighbor * 0.055);
+        const kc = this.keyColors[m];
+        colors.setXYZ(i, kc.r, kc.g, kc.b);
       });
-      commit(mesh, "strike");
+      commit(mesh, "strike", "strikeColor");
     }
     this.density = T.MathUtils.damp(
       this.density || 0,

@@ -15,6 +15,26 @@ export const clamp = (x, low, high) => Math.min(high, Math.max(low, x));
 export const isBlack = (key) => [1, 3, 6, 8, 10].includes(key % 12);
 export const clock = (s) => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
 
+// Distinct colors assigned to active MIDI tracks when a score has multiple tracks.
+export const trackPalette = [
+  "#48a2ff",
+  "#ff8a4c",
+  "#42dcac",
+  "#b47cff",
+  "#ffd166",
+  "#ff5c8a",
+  "#41d3ea",
+  "#a3e635",
+];
+
+export function trackColorMap(notes) {
+  const tracks = [...new Set(notes.map((n) => n.track))].sort((a, b) => a - b);
+  if (tracks.length <= 1) return null;
+  const map = new Map();
+  tracks.forEach((t, i) => map.set(t, trackPalette[i % trackPalette.length]));
+  return map;
+}
+
 export function blank(title = "Untitled") {
   return { title, ppq: 480, format: 0, ends: [0], notes: [], events: [], edited: true };
 }
@@ -188,5 +208,6 @@ export function timeline(song) {
     .sort((a, b) => a.on - b.on);
   events.sort((a, b) => a.sec - b.sec || (b.type === "off") - (a.type === "off"));
   const duration = Math.max(0, ...song.ends.map(seconds), events.at(-1)?.sec ?? 0);
-  return { seconds, ticks, tempos, meters, events, notes, pedals, duration };
+  const trackColors = trackColorMap(notes);
+  return { seconds, ticks, tempos, meters, events, notes, pedals, duration, trackColors };
 }
